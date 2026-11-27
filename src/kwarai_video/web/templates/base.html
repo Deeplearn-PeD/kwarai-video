@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}kwarai-video{% endblock %}</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.4/dist/htmx.min.js"></script>
+</head>
+<body>
+  <header class="container">
+    <nav>
+      <ul><li><a href="/" class="brand"><strong>kwarai-video</strong></a> <small class="muted">Seedance 2.0 studio</small></li></ul>
+      <ul class="status">
+        <li><span class="dot {{ 'ok' if status.api_key else 'bad' }}"></span>API key</li>
+        <li title="{{ status.uploader_error or 'S3-compatible uploader for local seed videos' }}"><span class="dot {{ 'ok' if status.uploader else 'warn' }}"></span>Video uploader</li>
+        <li><span class="dot {{ 'ok' if status.ffmpeg else 'warn' }}"></span>ffmpeg</li>
+      </ul>
+    </nav>
+    {% block crumbs %}{% endblock %}
+  </header>
+  <main class="container">
+    {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
+    {% if err %}<div class="flash bad">{{ err }}</div>{% endif %}
+    {% if not status.api_key %}<div class="flash warn">ARK_API_KEY is not set. You can edit projects, but generation will fail. Put it in a <code>.env</code> file and restart.</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="container muted"><small>Workspace: <code>{{ status.workspace }}</code></small></footer>
+</body>
+</html>

@@ -1,0 +1,42 @@
+[project]
+name = "kwarai-video"
+version = "0.1.0"
+description = "Local studio for planning and rendering AI video projects with Seedance 2.0 (BytePlus ModelArk)"
+readme = "README.md"
+authors = [
+    { name = "Flávio Codeço Coelho", email = "fccoelho@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.0",
+    "httpx>=0.29.0",
+    "jinja2>=3.1.6",
+    "pillow>=13.0.0",
+    "pydantic-settings>=2.16.3",
+    "python-multipart>=0.0.34",
+    "pyyaml>=6.0.4",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[project.scripts]
+kwarai-video = "kwarai_video:main"
+
+[project.optional-dependencies]
+s3 = [
+    "boto3>=1.44.12",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "respx>=0.23.1",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

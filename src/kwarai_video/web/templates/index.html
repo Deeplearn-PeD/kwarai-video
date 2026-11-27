@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="grid two">
+  <section>
+    <h2>Projects</h2>
+    {% if projects %}
+    <table>
+      <thead><tr><th>Name</th><th>Shots</th><th>Created</th><th></th></tr></thead>
+      <tbody>
+      {% for p in projects %}
+        <tr>
+          <td><a href="/p/{{ p.slug }}"><strong>{{ p.name }}</strong></a><br><small class="muted">{{ p.description }}</small></td>
+          <td>{{ p.shots|length }}</td>
+          <td><small>{{ p.created_at.strftime('%Y-%m-%d') }}</small></td>
+          <td>
+            <form method="post" action="/p/{{ p.slug }}/delete" onsubmit="return confirm('Delete project {{ p.name }} and all its renders?')">
+              <button class="outline secondary small">Delete</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <p class="muted">No projects yet. Create one to get started.</p>
+    {% endif %}
+  </section>
+  <aside>
+    <article>
+      <h3>New project</h3>
+      <form method="post" action="/projects">
+        <label>Name <input name="name" required placeholder="My short film"></label>
+        <label>Description <textarea name="description" rows="3"></textarea></label>
+        <button type="submit">Create project</button>
+      </form>
+    </article>
+  </aside>
+</div>
+{% endblock %}

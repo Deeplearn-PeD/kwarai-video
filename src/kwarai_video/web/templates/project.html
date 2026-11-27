@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% from "_params.html" import params_fields %}
+{% block title %}{{ project.name }} · kwarai-video{% endblock %}
+{% block crumbs %}<small><a href="/">Projects</a> › {{ project.name }}</small>{% endblock %}
+{% block content %}
+<h2>{{ project.name }}</h2>
+
+<details {{ 'open' if not project.shots }}>
+  <summary><strong>Project details &amp; script</strong></summary>
+  <form method="post" action="/p/{{ project.slug }}/meta">
+    <div class="grid two">
+      <label>Name <input name="name" value="{{ project.name }}"></label>
+      <label>Description <input name="description" value="{{ project.description }}"></label>
+    </div>
+    <label>Script
+      <textarea name="script" rows="12" placeholder="Write the full script. Use '## Heading' lines or blank lines between scenes so it can be split into shots.">{{ project.script }}</textarea>
+    </label>
+    <div class="row">
+      <button type="submit">Save</button>
+      <button type="submit" formaction="/p/{{ project.slug }}/split" class="secondary"
+              onclick="return confirm('Save the script and append one shot per scene?')">Split script into shots</button>
+    </div>
+  </form>
+</details>
+
+<details>
+  <summary><strong>Default output parameters</strong></summary>
+  <form method="post" action="/p/{{ project.slug }}/defaults">
+    {{ params_fields(project.default_params) }}
+    <button type="submit">Save defaults</button>
+  </form>
+</details>
+
+<section id="shots">
+  <div class="row spread">
+    <h3>Shots ({{ project.shots|length }})</h3>
+    <div class="row">
+      <form method="post" action="/p/{{ project.slug }}/generate-all"
+            onsubmit="return confirm('Generate every shot that has no take yet? This uses API credits.')">
+        <button class="secondary">Generate all pending</button>
+      </form>
+      <form method="post" action="/p/{{ project.slug }}/shots"><button>+ Add shot</button></form>
+    </div>
+  </div>
+
+  {% for shot in project.shots %}
+  {% set s = summaries[shot.id] %}
+  <article class="shot-card">
+    <div class="thumb">
+      {% if s.take %}
+        <video src="/files/{{ project.slug }}/renders/{{ shot.id }}/{{ s.take.id }}/{{ s.take.video_file }}" muted preload="metadata"
+               onmouseover="this.play()" onmouseout="this.pause()"></video>
+      {% else %}<div class="placeholder">no take</div>{% endif %}
+    </div>
+    <div class="body">
+      <h4><span class="muted">#{{ loop.index }}</span> <a href="/p/{{ project.slug }}/shots/{{ shot.id }}">{{ shot.title }}</a></h4>
+      <p class="clamp">{{ shot.prompt or shot.script_text or '—' }}</p>
+      <small>
+        <span class="badge">{{ MODE_LABELS[shot.mode] }}</span>
+        {% if shot.media %}<span class="badge">{{ shot.media|length }} media</span>{% endif %}
+        {% if shot.continue_from_previous %}<span class="badge">↳ continues previous</span>{% endif %}
+        {% if s.active %}<span class="badge st-running">{{ s.active|length }} rendering</span>{% endif %}
+        {% if s.last and s.last.status == RunStatus.FAILED %}<span class="badge st-failed">last run failed</span>{% endif %}
+        <span class="muted">{{ s.runs }} run(s)</span>
+      </small>
+    </div>
+    <div class="actions">
+      <form method="post" action="/p/{{ project.slug }}/shots/{{ shot.id }}/move"><input type="hidden" name="direction" value="up"><button class="outline small" {{ 'disabled' if loop.first }} title="Move up">↑</button></form>
+      <form method="post" action="/p/{{ project.slug }}/shots/{{ shot.id }}/move"><input type="hidden" name="direction" value="down"><button class="outline small" {{ 'disabled' if loop.last }} title="Move down">↓</button></form>
+      <form method="post" action="/p/{{ project.slug }}/shots/{{ shot.id }}/duplicate"><button class="outline small" title="Duplicate">⧉</button></form>
+      <form method="post" action="/p/{{ project.slug }}/shots/{{ shot.id }}/delete" onsubmit="return confirm('Delete this shot and its renders?')"><button class="outline secondary small" title="Delete">✕</button></form>
+    </div>
+  </article>
+  {% else %}
+    <p class="muted">No shots yet. Add one, or write a script above and split it into shots.</p>
+  {% endfor %}
+</section>
+
+<section id="export">
+  <h3>Export</h3>
+  <p class="muted">Joins each shot's selected take (or its latest successful one) in order, normalising size and frame rate.</p>
+  <form method="post" action="/p/{{ project.slug }}/stitch"><button {{ 'disabled' if not status.ffmpeg }}>Stitch final video</button></form>
+  {% if final_exists %}
+    <video controls src="/files/{{ project.slug }}/final.mp4" class="final"></video>
+    <p><a href="/files/{{ project.slug }}/final.mp4" download>Download final.mp4</a></p>
+  {% endif %}
+</section>
+{% endblock %}
