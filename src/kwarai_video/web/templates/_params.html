@@ -1,0 +1,46 @@
+{# Output parameter fields. `p` = OutputParams (defaults) or ParamOverrides (inherit=True) #}
+{% macro params_fields(p, inherit=False, effective=None) %}
+<div class="grid params">
+  <label>Model
+    <select name="model">
+      {% if inherit %}<option value="">Inherit{% if effective %} ({{ MODEL_LABELS[effective.model] }}){% endif %}</option>{% endif %}
+      {% for m in ModelVariant %}<option value="{{ m.value }}" {{ 'selected' if p.model == m }}>{{ MODEL_LABELS[m] }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Resolution
+    <select name="resolution">
+      {% if inherit %}<option value="">Inherit{% if effective %} ({{ effective.resolution }}){% endif %}</option>{% endif %}
+      {% for r in RESOLUTIONS %}<option {{ 'selected' if p.resolution == r }}>{{ r }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Aspect ratio
+    <select name="ratio">
+      {% if inherit %}<option value="">Inherit{% if effective %} ({{ effective.ratio }}){% endif %}</option>{% endif %}
+      {% for r in RATIOS %}<option {{ 'selected' if p.ratio == r }}>{{ r }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Duration (s)
+    <input type="number" name="duration" min="-1" max="15" value="{{ p.duration if p.duration is not none else '' }}"
+           placeholder="{{ effective.duration if effective else '' }}" title="4–15 seconds, or -1 to let the model decide">
+  </label>
+  <label>Seed
+    <input type="number" name="seed" min="-1" value="{{ p.seed if p.seed is not none else '' }}"
+           placeholder="{{ effective.seed if effective else '-1' }}" title="-1 = random">
+  </label>
+</div>
+<div class="grid params">
+  {% for f, label in [('generate_audio', 'Generate audio'), ('watermark', 'Watermark'), ('return_last_frame', 'Return last frame')] %}
+    {% if inherit %}
+      <label>{{ label }}
+        <select name="{{ f }}">
+          <option value="">Inherit{% if effective %} ({{ 'yes' if effective[f] else 'no' }}){% endif %}</option>
+          <option value="true" {{ 'selected' if p[f] == true }}>Yes</option>
+          <option value="false" {{ 'selected' if p[f] == false }}>No</option>
+        </select>
+      </label>
+    {% else %}
+      <label class="check"><input type="checkbox" role="switch" name="{{ f }}" {{ 'checked' if p[f] }}> {{ label }}</label>
+    {% endif %}
+  {% endfor %}
+</div>
+{% endmacro %}

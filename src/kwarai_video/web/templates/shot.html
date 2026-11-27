@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% from "_params.html" import params_fields %}
+{% block title %}{{ shot.title }} · {{ project.name }}{% endblock %}
+{% block crumbs %}
+<small><a href="/">Projects</a> › <a href="/p/{{ project.slug }}">{{ project.name }}</a> › Shot {{ idx + 1 }}</small>
+<small class="nav-shots">
+  {% if idx > 0 %}<a href="/p/{{ project.slug }}/shots/{{ project.shots[idx-1].id }}">← previous shot</a>{% endif %}
+  {% if idx + 1 < project.shots|length %}<a href="/p/{{ project.slug }}/shots/{{ project.shots[idx+1].id }}">next shot →</a>{% endif %}
+</small>
+{% endblock %}
+{% block content %}
+{% set base = '/p/' ~ project.slug ~ '/shots/' ~ shot.id %}
+<div class="grid shot-layout">
+  <section>
+    <form method="post" action="{{ base }}" id="shot-form">
+      <label>Title <input name="title" value="{{ shot.title }}"></label>
+      <label>Script excerpt <small class="muted">(narrative / screenplay text for this shot; not sent to the model)</small>
+        <textarea name="script_text" rows="4">{{ shot.script_text }}</textarea>
+      </label>
+      <label>Prompt <small class="muted">(sent to Seedance; refer to media as “Image 1”, “Video 1”, “Audio 1” in the order listed below)</small>
+        <textarea name="prompt" rows="6" placeholder="Describe the subject, action, camera movement, lighting and style…">{{ shot.prompt }}</textarea>
+      </label>
+      <div class="grid two">
+        <label>Generation mode
+          <select name="mode">
+            {% for m in ShotMode %}<option value="{{ m.value }}" {{ 'selected' if shot.mode == m }}>{{ MODE_LABELS[m] }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check" {% if idx == 0 %}title="The first shot has no previous shot"{% endif %}>
+          <input type="checkbox" role="switch" name="continue_from_previous" {{ 'checked' if shot.continue_from_previous }} {{ 'disabled' if idx == 0 }}>
+          Continue from previous shot <small class="muted">(uses its last frame as this shot's first frame)</small>
+        </label>
+      </div>
+      <details>
+        <summary>Output parameters <small class="muted">(override project defaults)</small></summary>
+        {{ params_fields(shot.params, inherit=True, effective=effective) }}
+      </details>
+      <label>Notes <textarea name="notes" rows="2">{{ shot.notes }}</textarea></label>
+      <button type="submit">Save shot</button>
+    </form>
+
+    <section id="media">
+      <h4>Seed media</h4>
+      {% if shot.mode == ShotMode.TEXT %}<p class="muted">Text-only mode. Adding media switches the shot to reference mode.</p>{% endif %}
+      {% for m in shot.media %}
+      <div class="media-item">
+        <div class="media-thumb">
+          {% if m.source == MediaSource.FILE %}
+            {% set src = '/files/' ~ project.slug ~ '/assets/' ~ quote(m.value) %}
+          {% elif m.source == MediaSource.URL %}
+            {% set src = m.value %}
+          {% else %}{% set src = none %}{% endif %}
+          {% if src and m.kind == MediaKind.IMAGE %}<img src="{{ src }}" alt="">
+          {% elif src and m.kind == MediaKind.VIDEO %}<video src="{{ src }}" muted preload="metadata" controls></video>
+          {% elif src and m.kind == MediaKind.AUDIO %}<audio src="{{ src }}" controls></audio>
+          {% else %}<div class="placeholder">{{ m.kind.value }}<br><small>asset</small></div>{% endif %}
+        </div>
+        <div class="media-info">
+          <strong>{{ labels.get(m.id, m.kind.value) }}</strong> · <small>{{ m.display_name }}</small><br>
+          <small class="muted">{{ m.source.value }}{% if m.source != MediaSource.FILE %}: {{ m.value|truncate(60) }}{% endif %}</small>
+          <form method="post" action="{{ base }}/media/{{ m.id }}/role" class="inline">
+            <select name="role" onchange="this.form.submit()" aria-label="Role">
+              {% for r in Role %}{% if (m.kind == MediaKind.IMAGE and r in [Role.FIRST_FRAME, Role.LAST_FRAME, Role.REFERENCE_IMAGE]) or (m.kind == MediaKind.VIDEO and r == Role.REFERENCE_VIDEO) or (m.kind == MediaKind.AUDIO and r == Role.REFERENCE_AUDIO) %}
+                <option value="{{ r.value }}" {{ 'selected' if m.role == r }}>{{ ROLE_LABELS[r] }}</option>
+              {% endif %}{% endfor %}
+            </select>
+          </form>
+        </div>
+        <div class="actions">
+          <form method="post" action="{{ base }}/media/{{ m.id }}/move"><input type="hidden" name="direction" value="up"><button class="outline small" {{ 'disabled' if loop.first }}>↑</button></form>
+          <form method="post" action="{{ base }}/media/{{ m.id }}/move"><input type="hidden" name="direction" value="down"><button class="outline small" {{ 'disabled' if loop.last }}>↓</button></form>
+          <form method="post" action="{{ base }}/media/{{ m.id }}/delete"><button class="outline secondary small">✕</button></form>
+        </div>
+      </div>
+      {% endfor %}
+
+      <div class="grid two">
+        <article>
+          <form method="post" action="{{ base }}/media/upload" enctype="multipart/form-data">
+            <label>Upload files <small class="muted">(jpg/png/webp…, mp4/mov, wav/mp3)</small>
+              <input type="file" name="files" multiple accept="image/*,video/mp4,video/quicktime,audio/wav,audio/mpeg">
+            </label>
+            <button type="submit" class="secondary">Upload</button>
+          </form>
+        </article>
+        <article>
+          <form method="post" action="{{ base }}/media/link">
+            <div class="grid two">
+              <label>Type <select name="kind">{% for k in MediaKind %}<option value="{{ k.value }}">{{ k.value }}</option>{% endfor %}</select></label>
+              <label>Source <select name="source"><option value="url">Public URL</option><option value="asset">ModelArk asset id</option></select></label>
+            </div>
+            <input name="value" placeholder="https://… or asset://…" required>
+            <input name="label" placeholder="Label (optional)">
+            <button type="submit" class="secondary">Add link</button>
+          </form>
+        </article>
+      </div>
+      <p class="muted"><small>Seedance 2.0 rejects reference images/videos containing real human faces unless they are authorised ModelArk assets (<code>asset://…</code>).
+        Local videos need the S3 uploader so ModelArk can fetch them.</small></p>
+    </section>
+  </section>
+
+  <aside>
+    <article>
+      <header class="row spread"><strong>Check &amp; request preview</strong>
+        <button class="outline small" hx-get="{{ base }}/preview" hx-target="#preview">Refresh</button></header>
+      <div id="preview" hx-get="{{ base }}/preview" hx-trigger="load">Loading…</div>
+    </article>
+    <article>
+      <header class="row spread"><strong>Takes</strong>
+        <button hx-post="{{ base }}/generate" hx-target="#runs" hx-confirm="Send this shot to Seedance? Save your edits first. This uses API credits.">Generate</button>
+      </header>
+      <div id="runs" hx-get="{{ base }}/runs" hx-trigger="load">Loading…</div>
+    </article>
+  </aside>
+</div>
+{% endblock %}
