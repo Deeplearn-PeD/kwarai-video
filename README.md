@@ -79,10 +79,10 @@ URL in Three.js (in both the live preview and the final render). After adding or
 revise the code so it uses them. Prefer `.glb` over `.gltf`: a `.gltf` that references external `.bin` or texture
 files only works if those files are uploaded too, with their original names.
 
-**Reference images and vision:** reference images are sent to the LLM as pictures only when `LLM_VISION` allows
-it. The default `auto` sends them to Claude models only, because MiniMax image input through the Anthropic API
-is unconfirmed. Set `LLM_VISION=true` to try it with MiniMax. Otherwise the LLM only gets each reference image's
-name, size and note, so describe the image in the note.
+**Reference images and vision:** reference images are sent to the LLM as pictures when `LLM_VISION` allows it.
+The default `auto` sends them to models known to accept images: MiniMax-M4 (the default) and Claude. For another
+model, set `LLM_VISION=true` if it accepts images, or `false` if requests with images fail. Without vision the LLM
+only gets each reference image's name, size and note, so describe the image in the note.
 
 ### The LLM
 

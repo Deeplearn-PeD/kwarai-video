@@ -180,6 +180,8 @@ async def test_reference_images_sent_only_with_vision(tmp_path):
 def test_vision_setting():
     from kwarai_video.config import Settings
 
-    assert not Settings(_env_file=None).vision  # MiniMax default: no images unless enabled
+    assert Settings(_env_file=None).vision  # MiniMax-M4 default accepts images
     assert Settings(_env_file=None, llm_model="claude-opus-5-5").vision
-    assert Settings(_env_file=None, llm_vision="true").vision
+    assert not Settings(_env_file=None, llm_model="MiniMax-M3").vision
+    assert Settings(_env_file=None, llm_model="other-model", llm_vision="true").vision
+    assert not Settings(_env_file=None, llm_vision="false").vision
