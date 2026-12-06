@@ -200,6 +200,45 @@ if job.get("scan_only"):
     sys.exit(0)
 
 # ----- render -------------------------------------------------------------------------------------------------
+def composite_over(path, frames):
+    """Render with a transparent film and lay the result over the video at `path` in the compositor.
+
+    The video was conformed beforehand (size, fps, length), so video frame N is render frame N. The Standard view
+    transform keeps the footage's colours unchanged. Works with the Blender 5 compositor (node groups) and 4.x.
+    """
+    r = scene.render
+    r.film_transparent = True
+    r.use_compositing = True
+    scene.view_settings.view_transform = "Standard"
+    scene.view_settings.look = "None"
+    footage = bpy.data.images.load(path)
+    footage.source = "MOVIE"
+    if hasattr(scene, "compositing_node_group"):  # Blender 5.x
+        tree = bpy.data.node_groups.new("KWARAI Background", "CompositorNodeTree")
+        tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        scene.compositing_node_group = tree
+        out = tree.nodes.new("NodeGroupOutput")
+    else:  # Blender 4.x
+        scene.use_nodes = True
+        tree = scene.node_tree
+        tree.nodes.clear()
+        out = tree.nodes.new("CompositorNodeComposite")
+    layers = tree.nodes.new("CompositorNodeRLayers")
+    layers.scene = scene
+    bg = tree.nodes.new("CompositorNodeImage")
+    bg.image = footage
+    bg.frame_duration, bg.frame_start, bg.frame_offset = frames, scene.frame_start, 0
+    bg.use_cyclic, bg.use_auto_refresh = False, True
+    over = tree.nodes.new("CompositorNodeAlphaOver")
+    tree.links.new(bg.outputs["Image"], over.inputs[0])
+    tree.links.new(layers.outputs["Image"], over.inputs[1])
+    tree.links.new(over.outputs["Image"], out.inputs[0])
+    print(f"KWARAI: compositing over {path}", flush=True)
+
+
+if job.get("background"):
+    composite_over(job["background"]["path"], job["background"]["frames"])
+
 if scene.camera is None:
     cameras = [o for o in scene.objects if o.type == "CAMERA"]
     if not cameras:

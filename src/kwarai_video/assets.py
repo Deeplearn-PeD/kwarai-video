@@ -23,6 +23,7 @@ ROLE_EXTS: dict[AssetRole, set[str]] = {
     AssetRole.FONT: {".ttf", ".otf"},
     AssetRole.REFERENCE: {".png", ".jpg", ".jpeg", ".webp"},
     AssetRole.SOUNDTRACK: {".wav", ".mp3", ".ogg", ".flac", ".m4a", ".aac"},
+    AssetRole.BACKGROUND: {".mp4", ".mov", ".webm", ".mkv"},
 }
 ALL_EXTS = set().union(*ROLE_EXTS.values())
 
@@ -30,7 +31,8 @@ ALL_EXTS = set().union(*ROLE_EXTS.values())
 def default_role(filename: str) -> AssetRole | None:
     """The natural role for a file; images default to textures."""
     ext = Path(filename).suffix.lower()
-    for role in (AssetRole.MODEL, AssetRole.TEXTURE, AssetRole.HDRI, AssetRole.FONT, AssetRole.SOUNDTRACK):
+    for role in (AssetRole.MODEL, AssetRole.TEXTURE, AssetRole.HDRI, AssetRole.FONT, AssetRole.SOUNDTRACK,
+                 AssetRole.BACKGROUND):
         if ext in ROLE_EXTS[role]:
             return role
     return None
@@ -111,6 +113,18 @@ def inspect(path: Path, role: AssetRole) -> str:
 
             info = probe(path, MediaKind.AUDIO)
             return f"audio, {info.duration:.1f} s" if info.duration else "audio"
+        if role == AssetRole.BACKGROUND:
+            from .media import probe
+
+            info = probe(path, MediaKind.VIDEO)
+            if info.error:
+                return info.error
+            parts = [f"video {info.width}x{info.height} px"]
+            if info.fps:
+                parts.append(f"{info.fps:g} fps")
+            if info.duration:
+                parts.append(f"{info.duration:.1f} s")
+            return ", ".join(parts)
         if role == AssetRole.MODEL:
             return _inspect_model(path)
         if role == AssetRole.FONT:

@@ -76,12 +76,16 @@ class FakeRenderer:
         self.available = available
         self.rendered: list[str] = []
         self.assets: list[dict[str, Path]] = []
+        self.backgrounds: list[Path | None] = []
 
     def status(self) -> tuple[bool, str]:
         return (self.available, "fake renderer" if self.available else "fake renderer offline")
 
     async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path,
-                            assets: dict[str, Path] | None = None) -> Path:
+                            assets: dict[str, Path] | None = None, **kw) -> Path:
+        if self.engine == Engine.BLENDER:
+            self.backgrounds.append(kw.pop("background", None))
+        assert not kw, f"unexpected render_frames arguments {kw}"
         self.rendered.append(code)
         self.assets.append(dict(assets or {}))
         (run_dir / LOG_FILE).write_text("fake render\n", encoding="utf-8")
@@ -146,8 +150,8 @@ class FakeBlenderRenderer(FakeRenderer):
         self.items = list(items)
         self.exports: list[dict] = []
 
-    async def render_frames(self, code, settings, run_dir, assets=None):
-        frames = await super().render_frames(code, settings, run_dir, assets)
+    async def render_frames(self, code, settings, run_dir, assets=None, **kw):
+        frames = await super().render_frames(code, settings, run_dir, assets, **kw)
         import json
 
         (run_dir / "objects.json").write_text(json.dumps(self.items))

@@ -157,3 +157,38 @@ async def test_asset_validation(ws, project):
     text = "\n".join(messages)
     assert "gone.glb is missing" in text and "a .png file cannot be a model" in text
     assert "Only one soundtrack" in text and "unique" in text and "describe what it shows" in text
+
+
+async def test_background_video_reaches_blender_renderer_only(ws, project):
+    from kwarai_video.models import AssetRole, SceneAsset
+
+    from .conftest import make_video
+    from .fakes import GOOD_PY, FakeBlenderRenderer
+
+    make_video(ws.assets_dir(project.slug) / "plate.mp4", seconds=1)
+    shot = code_shot(assets=[SceneAsset(role=AssetRole.BACKGROUND, file="plate.mp4", name="plate")])
+    shot.engine = Engine.BLENDER
+    (shot,) = add_shots(ws, project, shot)
+    ws.write_scene(project.slug, shot, GOOD_PY)
+    jm, renderer = manager(ws, renderer=FakeBlenderRenderer())
+    jm.submit(project.slug, shot.id)
+    (done,) = await wait_terminal(ws, project.slug, shot.id)
+    assert done.status == RunStatus.SUCCEEDED, done.error
+    assert renderer.backgrounds == [ws.assets_dir(project.slug) / "plate.mp4"]
+    assert renderer.assets == [{}]  # the background is not a scene asset the code loads
+
+
+async def test_background_validation(ws, project):
+    from kwarai_video.models import AssetRole, SceneAsset
+
+    from .conftest import make_video
+
+    for name in ("a.mp4", "b.mp4"):
+        make_video(ws.assets_dir(project.slug) / name, seconds=1)
+    two = [SceneAsset(role=AssetRole.BACKGROUND, file="a.mp4", name="a"),
+           SceneAsset(role=AssetRole.BACKGROUND, file="b.mp4", name="b")]
+    (shot,) = add_shots(ws, project, code_shot(assets=two))
+    ws.write_scene(project.slug, shot, GOOD_JS)
+    jm, _ = manager(ws, codegen=make_codegen()[0])
+    text = "\n".join(i.message for i in jm.validate(ws.load(project.slug), ws.load(project.slug).shot(shot.id)))
+    assert "Only one background video" in text and "only work in Blender shots" in text

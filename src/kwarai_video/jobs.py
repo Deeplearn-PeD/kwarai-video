@@ -272,6 +272,8 @@ class JobManager:
         assets_dir = self.ws.assets_dir(slug)
         scene_assets = {a.name: assets_dir / a.file for a in shot.assets if a.role.in_scene}
         soundtrack = next((assets_dir / a.file for a in shot.assets if a.role == AssetRole.SOUNDTRACK), None)
+        background = next((assets_dir / a.file for a in shot.assets if a.role == AssetRole.BACKGROUND), None)
+        extra = {"background": background} if background is not None and run.engine == Engine.BLENDER else {}
         self._update(slug, run, run.status, assets={a.name: a.file for a in shot.assets})
 
         while True:
@@ -281,7 +283,7 @@ class JobManager:
             try:
                 async with self._render_sem:
                     self._update(slug, run, RunStatus.RENDERING, log_file="render.log")
-                    frames = await renderer.render_frames(code, run.render, run_dir, scene_assets)
+                    frames = await renderer.render_frames(code, run.render, run_dir, scene_assets, **extra)
                     output = await finalize(frames, run.render, run_dir)
                     if soundtrack is not None:
                         await add_soundtrack(run_dir, soundtrack, run.render)

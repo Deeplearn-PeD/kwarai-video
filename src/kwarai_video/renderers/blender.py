@@ -15,6 +15,7 @@ from . import LOG_FILE, RenderError, run_logged, tail
 
 HARNESS = Path(__file__).with_name("blender_harness.py")
 OBJECTS_FILE = "objects.json"  # saveable collections / objects of a take
+BACKGROUND_FILE = "background.mp4"  # the background video, conformed to the render's size, fps and length
 
 
 @lru_cache
@@ -68,12 +69,20 @@ class BlenderRenderer:
             raise RenderError(f"Blender exited with code {code_}", _relevant(tail(log)))
 
     async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path,
-                            assets: dict[str, Path] | None = None) -> Path:
+                            assets: dict[str, Path] | None = None, background: Path | None = None) -> Path:
+        """Render the scene; with `background`, composite it over that video in Blender's compositor."""
         frames = run_dir / "frames"
         shutil.rmtree(frames, ignore_errors=True)
         frames.mkdir(parents=True)
-        await self._run(code, settings, run_dir, assets, run_dir / LOG_FILE,
-                        manifest=str(run_dir / OBJECTS_FILE))
+        extra = {}
+        if background is not None:
+            conformed = await conform_background(background, settings, run_dir)
+            extra["background"] = {"path": str(conformed.resolve()), "frames": settings.frame_count}
+        try:
+            await self._run(code, settings, run_dir, assets, run_dir / LOG_FILE,
+                            manifest=str(run_dir / OBJECTS_FILE), **extra)
+        finally:
+            (run_dir / BACKGROUND_FILE).unlink(missing_ok=True)
         if not any(frames.glob("frame_*.png")):
             raise RenderError("Blender finished without writing frames", _relevant(tail(run_dir / LOG_FILE)))
         return frames
@@ -107,6 +116,25 @@ class BlenderRenderer:
         if missing:
             raise RenderError(f"Blender did not write {', '.join(missing)}")
         return outputs, summary
+
+
+async def conform_background(video: Path, settings: RenderSettings, run_dir: Path) -> Path:
+    """Re-encode `video` at the render's fps, scaled and centre-cropped to fill its frame, and exactly as many
+    frames long (the last frame is held if the video is shorter), so frame N of the video is frame N of the render.
+    """
+    if shutil.which("ffmpeg") is None:
+        raise RenderError("ffmpeg is not installed; it is needed to prepare the background video")
+    width, height = settings.size
+    out = run_dir / BACKGROUND_FILE
+    vf = (f"fps={settings.fps},scale={width}:{height}:force_original_aspect_ratio=increase,"
+          f"crop={width}:{height},setsar=1,tpad=stop_mode=clone:stop_duration={settings.duration + 1:g}")
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(video), "-an", "-vf", vf, "-frames:v", str(settings.frame_count),
+           "-c:v", "libx264", "-preset", "fast", "-crf", "12", "-pix_fmt", "yuv420p", str(out)]
+    code = await run_logged(cmd, run_dir / LOG_FILE, timeout=1800)
+    if code != 0 or not out.is_file():
+        raise RenderError(f"ffmpeg could not prepare the background video {video.name} (exit {code})",
+                          tail(run_dir / LOG_FILE))
+    return out
 
 
 def _relevant(log: str) -> str:
