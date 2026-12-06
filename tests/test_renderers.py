@@ -176,3 +176,35 @@ bpy.context.scene.collection.objects.link(cam); bpy.context.scene.camera = cam
 
     scanned = await BlenderRenderer().scan_objects(ORGANISED_PY, TINY, tmp_path / "run")
     assert {i["name"] for i in scanned} == set(items)
+
+
+@needs_ffmpeg
+@needs_blender
+async def test_blender_composites_over_background_video(tmp_path):
+    """A small cube in the centre, rendered over a solid red 4:3 clip with a different fps and a shorter length."""
+    from PIL import Image
+
+    from .conftest import make_video
+
+    plate = make_video(tmp_path / "plate.mp4", seconds=0.3, size="320x240", fps=30, color="red")
+    code = ("import bpy\n"
+            "bpy.ops.mesh.primitive_cube_add(size=0.6)\n"
+            "cam = bpy.data.objects.new('Cam', bpy.data.cameras.new('Cam'))\n"
+            "bpy.context.scene.collection.objects.link(cam)\n"
+            "cam.location = (0, -5, 0); cam.rotation_euler = (1.5708, 0, 0)\n"
+            "bpy.context.scene.camera = cam\n"
+            "bpy.context.scene.render.film_transparent = False  # the harness overrides this\n")
+    run = tmp_path / "run"
+    run.mkdir()
+    frames = await BlenderRenderer().render_frames(code, TINY, run, background=plate)
+    pngs = sorted(frames.glob("frame_*.png"))
+    assert len(pngs) == TINY.frame_count  # the 0.3 s clip is held to cover the 0.5 s shot
+    assert not (run / "background.mp4").exists()
+    for png in (pngs[0], pngs[-1]):
+        with Image.open(png) as im:
+            im = im.convert("RGB")
+            assert im.size == TINY.size
+            r, g, b = im.getpixel((5, 5))  # corner: the footage, colours unchanged
+            assert r > 200 and g < 40 and b < 40, (r, g, b)
+            centre = im.getpixel((im.width // 2, im.height // 2))  # the cube
+            assert not (centre[0] > 200 and centre[1] < 40), centre

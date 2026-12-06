@@ -215,6 +215,7 @@ class AssetRole(StrEnum):
     FONT = "font"  # font for 3D text
     REFERENCE = "reference"  # image shown to the LLM only, not loaded into the scene
     SOUNDTRACK = "soundtrack"  # audio muxed onto the rendered video
+    BACKGROUND = "background"  # Blender only: video the render is composited over
 
     @property
     def in_scene(self) -> bool:
@@ -229,6 +230,7 @@ ASSET_ROLE_LABELS = {
     AssetRole.FONT: "Font",
     AssetRole.REFERENCE: "Reference image (for the LLM)",
     AssetRole.SOUNDTRACK: "Soundtrack",
+    AssetRole.BACKGROUND: "Background video (render over it)",
 }
 
 

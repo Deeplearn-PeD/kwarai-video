@@ -53,13 +53,16 @@
       <h4>Scene assets</h4>
       <p class="muted"><small>3D models, textures, HDRIs and fonts are loaded by the generated code, by name.
         Reference images guide the LLM{% if not status.llm_vision %} (this LLM is not sent images, so describe them in the note){% endif %}.
-        A soundtrack is added to the rendered video. After changing assets, regenerate or revise the code.</small></p>
+        A soundtrack is added to the rendered video.{% if shot.engine == Engine.BLENDER %} A background video is composited
+        under the render (scaled and cropped to fill the frame, from frame 1); describe its camera and lighting in its note.{% endif %}
+        After changing assets, regenerate or revise the code.</small></p>
       {% for a in shot.assets %}
       {% set src = '/files/' ~ project.slug ~ '/assets/' ~ quote(a.file) %}
       <div class="media-item asset-item">
         <div class="media-thumb">
           {% if a.role in [AssetRole.TEXTURE, AssetRole.REFERENCE] %}<img src="{{ src }}" alt="">
           {% elif a.role == AssetRole.SOUNDTRACK %}<audio src="{{ src }}" controls preload="none"></audio>
+          {% elif a.role == AssetRole.BACKGROUND %}<video src="{{ src }}" controls muted preload="metadata"></video>
           {% else %}<div class="placeholder">{{ ASSET_ROLE_LABELS[a.role] }}<br><small>{{ a.file.rsplit('.', 1)[-1] }}</small></div>{% endif %}
         </div>
         <form method="post" action="{{ base }}/assets/{{ a.id }}" class="asset-form">
@@ -83,7 +86,7 @@
       <div class="grid two">
         <article>
           <form method="post" action="{{ base }}/assets/upload" enctype="multipart/form-data">
-            <label>Upload assets <small class="muted">(glb/gltf/obj/fbx/stl/ply, png/jpg/webp, hdr/exr, ttf/otf, wav/mp3…)</small>
+            <label>Upload assets <small class="muted">(glb/gltf/obj/fbx/stl/ply, png/jpg/webp, hdr/exr, ttf/otf, wav/mp3, mp4/mov…)</small>
               <input type="file" name="files" multiple accept="{{ ASSET_ACCEPT }}">
             </label>
             <label>As

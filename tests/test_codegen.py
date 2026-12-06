@@ -158,6 +158,24 @@ def test_brief_and_system_prompt_list_assets():
     assert "GLTFLoader" not in gen.system(Engine.THREEJS, Shot(engine=Engine.THREEJS))
 
 
+def test_background_video_prompt_for_blender_only():
+    from kwarai_video.codegen import BLENDER_BACKGROUND, CodeGenerator
+    from kwarai_video.models import AssetRole, SceneAsset
+
+    from .fakes import FakeLLM
+
+    plate = SceneAsset(role=AssetRole.BACKGROUND, file="street.mp4", name="street",
+                       info="video 1920x1080 px, 24 fps, 6.0 s", note="static camera at eye level, sun from the left")
+    shot = Shot(engine=Engine.BLENDER, prompt="a robot walks past", assets=[plate])
+    text = brief(Project(name="P"), shot, RenderSettings())
+    assert "Background video" in text and "`street` (street.mp4; video 1920x1080 px" in text and "sun from the left" in text
+    gen = CodeGenerator(FakeLLM())
+    assert BLENDER_BACKGROUND in gen.system(Engine.BLENDER, shot) and "is_shadow_catcher" in BLENDER_BACKGROUND
+    assert BLENDER_BACKGROUND not in gen.system(Engine.BLENDER, Shot(engine=Engine.BLENDER))
+    threejs = Shot(engine=Engine.THREEJS, prompt="x", assets=[plate])
+    assert "Background video" not in brief(Project(name="P"), threejs, RenderSettings())
+
+
 async def test_reference_images_sent_only_with_vision(tmp_path):
     from PIL import Image
 

@@ -15,6 +15,7 @@ def test_roles_and_names():
     assert default_role("sky.hdr") == AssetRole.HDRI
     assert default_role("title.ttf") == AssetRole.FONT
     assert default_role("music.mp3") == AssetRole.SOUNDTRACK
+    assert default_role("plate.MOV") == AssetRole.BACKGROUND and fits(AssetRole.BACKGROUND, "plate.webm")
     assert default_role("notes.txt") is None
     assert fits(AssetRole.REFERENCE, "sketch.png") and not fits(AssetRole.MODEL, "sketch.png")
     assert asset_name("Hero Robot.glb", set()) == "hero_robot"
@@ -81,3 +82,11 @@ def test_saved_asset_metadata(tmp_path):
     assert inspect(path, AssetRole.MODEL) == blend and read_meta(path)["source"] == {"shot": "s1"}
     asset = make_asset("epidbot.blend", path, [])
     assert asset.role == AssetRole.MODEL and asset.note == "the hero robot" and asset.info == blend
+
+
+@needs_ffmpeg
+def test_inspect_background_video(tmp_path):
+    from .conftest import make_video
+
+    info = inspect(make_video(tmp_path / "plate.mp4", seconds=2, size="320x180", fps=25), AssetRole.BACKGROUND)
+    assert info.startswith("video 320x180 px, 25 fps, 2.0 s")

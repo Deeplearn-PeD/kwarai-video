@@ -238,6 +238,11 @@ def validate_code_shot(
             issues.append(Issue("error", f"Asset {a.name}: .blend files only work in Blender shots; use the .glb"))
     if sum(a.role == AssetRole.SOUNDTRACK for a in shot.assets) > 1:
         issues.append(Issue("error", "Only one soundtrack per shot"))
+    backgrounds = [a for a in shot.assets if a.role == AssetRole.BACKGROUND]
+    if len(backgrounds) > 1:
+        issues.append(Issue("error", "Only one background video per shot"))
+    if backgrounds and shot.engine != Engine.BLENDER:
+        issues.append(Issue("error", "Background videos only work in Blender shots"))
     try:
         shot.render.merged(project.default_render)
     except ValueError as exc:

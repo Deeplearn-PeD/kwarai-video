@@ -104,6 +104,21 @@ Asset files: `assets` maps each asset name listed in the request to a URL. Load 
   FontLoader.js'), used with TextGeometry ('three/addons/geometries/TextGeometry.js').
 Scale and centre models using the reported sizes or a THREE.Box3 computed after loading."""
 
+BLENDER_BACKGROUND = """
+
+Background video: this shot is rendered OVER existing footage (described in the request). The harness renders
+with a transparent film and composites your render on top of the video in the compositor, frame for frame, with
+the Standard view transform so the footage keeps its colours.
+- Only what your objects cover replaces the footage. The World is invisible to the camera but still lights the
+  scene, so keep a World for lighting, and do not add skies, backdrops, walls or full-frame ground planes that
+  would hide the footage, unless the request asks for them.
+- To cast shadows onto the footage with Cycles, add a ground plane with `obj.is_shadow_catcher = True` where the
+  footage's floor is. Eevee and Workbench have no shadow catcher; leave the ground out there.
+- To hide parts of your objects behind things in the footage, use stand-in geometry with `obj.is_holdout = True`.
+- The footage is not tracked: place the camera, its focal length and its motion to match what the request
+  says about the footage, and match the lighting direction and colour to it.
+- Do not touch the compositor, `film_transparent` or the view transform; the harness sets them."""
+
 MAX_REFERENCE_IMAGES = 8
 REFERENCE_MAX_SIDE = 1568
 
@@ -289,6 +304,7 @@ def _assets_section(shot: Shot, vision: bool) -> str:
     scene = [a for a in shot.assets if a.role.in_scene]
     refs = [a for a in shot.assets if a.role == AssetRole.REFERENCE]
     sound = [a for a in shot.assets if a.role == AssetRole.SOUNDTRACK]
+    background = [a for a in shot.assets if a.role == AssetRole.BACKGROUND]
     lines: list[str] = []
     if scene:
         lines.append("Asset files to use in the scene (look them up by name):")
@@ -302,6 +318,10 @@ def _assets_section(shot: Shot, vision: bool) -> str:
     if sound:
         lines.append("Soundtrack (added to the video after rendering; time key moments to it if the notes say so):")
         lines += [f"- {_describe(a)}" for a in sound]
+    if background and shot.engine == Engine.BLENDER:
+        lines.append("Background video (your render is composited over it; it is scaled and cropped to fill the "
+                     "frame and starts at frame 1, and its last frame is held if it is shorter than the shot):")
+        lines += [f"- {_describe(a)}" for a in background[:1]]
     return "\n".join(lines)
 
 
@@ -336,6 +356,8 @@ class CodeGenerator:
         text = system_prompt(engine, self.threejs_version, self.blender_version) + PLANNING_NOTE
         if shot is not None and any(a.role.in_scene for a in shot.assets):
             text += BLENDER_ASSETS if engine == Engine.BLENDER else THREEJS_ASSETS.format()
+        if engine == Engine.BLENDER and shot is not None and any(a.role == AssetRole.BACKGROUND for a in shot.assets):
+            text += BLENDER_BACKGROUND
         return text
 
     def brief(self, project: Project, shot: Shot, settings: RenderSettings) -> str:

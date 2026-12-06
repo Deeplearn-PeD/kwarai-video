@@ -57,7 +57,7 @@ Pick the engine in the shot editor, or set **Engine for new shots** in the proje
 Render settings (resolution, aspect ratio, duration up to 120 s, fps, seed, and the Blender engine and samples)
 have project defaults and per-shot overrides, like the Seedance parameters.
 
-### Scene assets: models, textures, HDRIs, fonts, reference images, soundtracks
+### Scene assets: models, textures, HDRIs, fonts, reference images, soundtracks, background videos
 
 Code-driven shots have a **Scene assets** panel. Upload files there, or attach a file already in the project's
 `assets/` (e.g. a character shared by several shots). Each asset has a **name** used by the code, a **role**, and a
@@ -71,6 +71,7 @@ Code-driven shots have a **Scene assets** panel. Upload files there, or attach a
 | Font | `.ttf` `.otf` | Loaded by the scene code for 3D text |
 | Reference image | `.png` `.jpg` `.webp` | Shown to the LLM (style, layout, a sketch), never loaded into the scene |
 | Soundtrack | `.wav` `.mp3` `.ogg` `.flac` `.m4a` `.aac` | Muxed onto the rendered take, trimmed to its length |
+| Background video | `.mp4` `.mov` `.webm` `.mkv` | Blender only: the render is composited over it (see below) |
 
 On upload each file is measured, and the LLM gets those facts with your note: image size, audio length, and for
 models the mesh count, world-space size and centre, glTF animation names, and whether it is rigged. Images
@@ -80,6 +81,15 @@ The code reaches the files by name: `KW["assets"]["robot"]` is a file path in Bl
 URL in Three.js (in both the live preview and the final render). After adding or changing assets, regenerate or
 revise the code so it uses them. Prefer `.glb` over `.gltf`: a `.gltf` that references external `.bin` or texture
 files only works if those files are uploaded too, with their original names.
+
+**Rendering over existing footage (Blender).** Give a Blender shot a **Background video** and the render is laid
+over it in Blender's compositor: the film is rendered transparent, and an Alpha Over node puts it on top of the
+footage. Before rendering, ffmpeg conforms the video to the shot's frame rate and size (scaled and centre-cropped
+to fill the frame) and to its length (from its first frame, holding the last frame if the clip is shorter), so
+frame N of the footage is frame N of the render. The view transform is set to Standard so the footage keeps its
+colours. The LLM is told not to cover the frame with skies or backdrops, and to use a shadow-catcher ground plane
+(Cycles only) and holdout stand-ins where needed. The footage is not motion-tracked, so describe its camera
+(static or moving, height, lens) and its lighting in the asset's note or the prompt.
 
 ### Save as asset: reuse objects from a Blender take
 

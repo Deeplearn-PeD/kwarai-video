@@ -333,3 +333,25 @@ def test_save_take_objects_as_assets(tmp_path):
         (Workspace(tmp_path / "ws").run_dir("bots", sid, run_id) / "objects.json").unlink()
         assert "Find objects to save" in c.get(f"{base}/runs").text
         assert "Robot · 12 parts" in c.post(f"{base}/runs/{run_id}/scan-objects").text
+
+
+def test_upload_background_video_to_blender_shot(tmp_path):
+    from kwarai_video.models import AssetRole, Engine, Shot
+    from kwarai_video.store import Workspace
+
+    from .conftest import make_video
+
+    plate = make_video(tmp_path / "plate.mp4", seconds=1)
+    with make_client(tmp_path) as c:
+        ws = Workspace(tmp_path / "ws")
+        project = ws.create_project("Comp")
+        project.shots.append(Shot(engine=Engine.BLENDER, prompt="a cube"))
+        ws.save(project)
+        base = f"/p/{project.slug}/shots/{project.shots[0].id}"
+        with open(plate, "rb") as fh:
+            r = c.post(f"{base}/assets/upload", files={"files": ("plate.mp4", fh, "video/mp4")}, data={"role": ""})
+        assert r.status_code == 200
+        (asset,) = ws.load(project.slug).shots[0].assets
+        assert asset.role == AssetRole.BACKGROUND and asset.info.startswith("video 640x360 px")
+        page = c.get(base).text
+        assert "<video src=" in page and "Background video (render over it)" in page and "composited" in page
