@@ -38,17 +38,22 @@ class FakeLLM:
     def __init__(self, *replies: str, ready: bool = True):
         self.replies = list(replies)
         self.calls: list[tuple[str, list[dict]]] = []
+        self.efforts: list[str | None] = []
         self._ready = ready
 
     @property
     def ready(self) -> bool:
         return self._ready
 
-    async def complete(self, system: str, messages: list[dict]) -> str:
+    async def complete(self, system: str, messages: list[dict], effort: str | None = None) -> str:
         self.calls.append((system, messages))
+        self.efforts.append(effort)
         if not self.replies:
             raise AssertionError("FakeLLM ran out of replies")
-        return self.replies.pop(0)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
 
     async def aclose(self) -> None:
         pass
@@ -127,3 +132,43 @@ def make_wav(path: Path, seconds: float = 1.0, rate: int = 8000) -> Path:
         w.setframerate(rate)
         w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(i / 10))) for i in range(int(seconds * rate))))
     return path
+
+
+ROBOT_ITEM = {"kind": "object", "name": "Robot", "objects": 12, "meshes": 10, "materials": 3,
+              "bounds": {"size": [1.0, 0.8, 2.0], "center": [0.0, 0.0, 1.0]}, "animated": True}
+
+
+class FakeBlenderRenderer(FakeRenderer):
+    """Fake Blender renderer that also supports listing and exporting objects."""
+
+    def __init__(self, items=(ROBOT_ITEM,)):
+        super().__init__(Engine.BLENDER)
+        self.items = list(items)
+        self.exports: list[dict] = []
+
+    async def render_frames(self, code, settings, run_dir, assets=None):
+        frames = await super().render_frames(code, settings, run_dir, assets)
+        import json
+
+        (run_dir / "objects.json").write_text(json.dumps(self.items))
+        return frames
+
+    async def scan_objects(self, code, settings, run_dir, assets=None):
+        import json
+
+        (run_dir / "objects.json").write_text(json.dumps(self.items))
+        return self.items
+
+    async def export_asset(self, code, settings, assets, kind, name, asset_name, formats, keep_animation, out_dir,
+                           recenter=True):
+        self.exports.append(dict(kind=kind, name=name, asset_name=asset_name, formats=set(formats),
+                                 keep_animation=keep_animation, recenter=recenter))
+        outputs = {}
+        for fmt in formats:
+            path = out_dir / f"{asset_name}.{fmt}"
+            if fmt == "glb":
+                make_glb(path)
+            else:
+                path.write_bytes(b"BLENDER-v500 fake")
+            outputs[fmt] = path
+        return outputs, dict(ROBOT_ITEM, name=name, animated=keep_animation)

@@ -33,6 +33,10 @@ What your script must do:
   camera assigned to `bpy.context.scene.camera`.
 - Animate over frames KW["frame_start"]..KW["frame_end"] with keyframes (`obj.keyframe_insert(...)`), drivers or
   constraints. Make motion smooth and purposeful, and keep the subject well framed by the camera throughout.
+- Organise the scene: put each distinct thing that could be reused in another shot (a character, a prop, a set
+  piece) in its own collection named after it (`bpy.data.collections.new("Robot")`, linked under the scene
+  collection), with one root object that its other parts are parented to. Keep the camera and lights out of
+  those collections.
 - Prefer creating data directly through bpy.data (meshes, objects, materials) or bmesh. `bpy.ops` mesh
   primitives are fine, but never rely on selection or the active object you did not just set yourself.
 - Use only Blender's bundled Python and modules. No network access and no add-ons. Do not read any file
@@ -40,7 +44,7 @@ What your script must do:
 - Write for the current Blender API: e.g. `Principled BSDF` input names like "Base Color", "Emission Color",
   "Emission Strength"; `scene.eevee` settings; materials need `use_nodes = True`.
 
-Reply with one complete script in a single ```python fenced block. Put any short explanation before the block."""
+Reply with one complete script in a single ```python fenced block, after your short plan."""
 
 THREEJS_CONTRACT = """\
 You write JavaScript ES modules for Three.js r{threejs_release} that build and animate a 3D scene. The scene is
@@ -62,14 +66,18 @@ The module contract:
   requestAnimationFrame, setTimeout or THREE.Clock, and do not call renderer.render yourself.
 - The camera aspect must be width / height. Keep the subject well framed for the whole duration.
 
-Reply with one complete module in a single ```javascript fenced block. Put any short explanation before the
-block."""
+Reply with one complete module in a single ```javascript fenced block, after your short plan."""
 
 
 BLENDER_ASSETS = """
 
 Asset files: `KW["assets"]` maps each asset name listed in the request to an absolute file path.
-- 3D models: `bpy.ops.import_scene.gltf(filepath=...)` (.glb/.gltf), `bpy.ops.wm.obj_import`, `bpy.ops.wm.stl_import`,
+- .blend models (saved from earlier shots, with their Blender materials): append the collection(s) with
+  `with bpy.data.libraries.load(path, link=False) as (src, dst): dst.collections = list(src.collections)`, then
+  `bpy.context.scene.collection.children.link(c)` for each. The model sits at the origin with its base at z = 0;
+  move, scale and animate its root object(s) (`[o for o in c.all_objects if o.parent is None]`). Reuse its look as
+  is; do not rebuild it.
+- Other 3D models: `bpy.ops.import_scene.gltf(filepath=...)` (.glb/.gltf), `bpy.ops.wm.obj_import`, `bpy.ops.wm.stl_import`,
   `bpy.ops.wm.ply_import`, `bpy.ops.import_scene.fbx`. Right after an import, the new objects are
   `bpy.context.selected_objects`: parent the roots to an Empty to place, scale and animate the model as one.
   glTF and OBJ are Y-up and the importers convert them to Blender's Z-up. Use the reported size to scale models.
@@ -104,13 +112,30 @@ class CodegenError(RuntimeError):
     pass
 
 
+class ReasoningExhausted(CodegenError):
+    """The model spent its whole output budget reasoning and never wrote an answer."""
+
+
+PLANNING_NOTE = """
+
+Work fast: think briefly, then answer. Your reply must be a short plan of at most 6 bullet points (the objects,
+their motion, the camera and the lighting), followed immediately by the complete code. Settle on a clear, stylised
+approach on the first try; do not deliberate over exact colours, shader details or alternatives, and do not
+mentally simulate the render. A simpler scene that works is better than an elaborate one; the user will ask for
+refinements afterwards."""
+
+RETRY_NOTE = ("Your previous attempt spent its entire output budget on planning and wrote no code. This time, plan "
+              "in a few sentences at most and write the complete code right away. A simpler, stylised version of the "
+              "scene is fine.")
+
+
 class LLM(Protocol):
     """Minimal chat interface: return the model's text reply."""
 
     @property
     def ready(self) -> bool: ...
 
-    async def complete(self, system: str, messages: list[dict]) -> str: ...
+    async def complete(self, system: str, messages: list[dict], effort: str | None = None) -> str: ...
 
     async def aclose(self) -> None: ...
 
@@ -118,7 +143,7 @@ class LLM(Protocol):
 class AnthropicCompatibleLLM:
     """Talks to any Anthropic Messages-compatible endpoint (MiniMax by default) through the Anthropic SDK."""
 
-    def __init__(self, api_key: str, base_url: str, model: str, max_tokens: int = 32000, effort: str = "high",
+    def __init__(self, api_key: str, base_url: str, model: str, max_tokens: int = 32000, effort: str = "",
                  timeout: float = 600.0, http_client=None):
         self.api_key, self.base_url, self.model = api_key, base_url, model
         self.max_tokens, self.effort, self.timeout = max_tokens, effort, timeout
@@ -133,6 +158,11 @@ class AnthropicCompatibleLLM:
     @property
     def is_claude(self) -> bool:
         return self.model.startswith("claude-")
+
+    @property
+    def default_effort(self) -> str:
+        """LLM_EFFORT, or a per-model default. MiniMax-M4 otherwise tends to reason until it hits max_tokens."""
+        return self.effort or ("high" if self.is_claude else "low")
 
     def _get_client(self):
         if self._client is None:
@@ -151,16 +181,18 @@ class AnthropicCompatibleLLM:
                 raise CodegenError(f"LLM client not configured: {exc}") from exc
         return self._client
 
-    async def complete(self, system: str, messages: list[dict]) -> str:
+    async def complete(self, system: str, messages: list[dict], effort: str | None = None) -> str:
         import anthropic
 
         client = self._get_client()
-        params: dict = {"model": self.model, "max_tokens": self.max_tokens, "system": system, "messages": messages}
+        effort = effort or self.default_effort
+        params: dict = {"model": self.model, "max_tokens": self.max_tokens, "system": system, "messages": messages,
+                        "output_config": {"effort": effort}}
         try:
             if self.is_claude:
                 # Claude: adaptive thinking + effort, and server-side fallback if a request is declined.
-                params.update(thinking={"type": "adaptive"}, output_config={"effort": self.effort},
-                              betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+                params.update(thinking={"type": "adaptive"}, betas=["server-side-fallback-2026-07-01"],
+                              fallbacks="default")
                 async with client.beta.messages.stream(**params) as stream:
                     message = await stream.get_final_message()
             else:
@@ -173,6 +205,10 @@ class AnthropicCompatibleLLM:
         if message.stop_reason == "refusal":
             raise CodegenError("the LLM declined this request")
         text = "".join(getattr(b, "text", "") for b in message.content if b.type == "text")
+        if message.stop_reason == "max_tokens" and not text.strip():
+            raise ReasoningExhausted(
+                f"the LLM spent its whole output budget ({message.usage.output_tokens} tokens) planning and wrote no "
+                "code; try a simpler prompt, raise LLM_MAX_TOKENS, or lower LLM_EFFORT")
         if message.stop_reason == "max_tokens" and "```" in text and text.count("```") % 2:
             raise CodegenError("the LLM reply was cut off (max tokens); raise LLM_MAX_TOKENS or simplify the shot")
         return text
@@ -297,7 +333,7 @@ class CodeGenerator:
         return self.llm.ready
 
     def system(self, engine: Engine, shot: Shot | None = None) -> str:
-        text = system_prompt(engine, self.threejs_version, self.blender_version)
+        text = system_prompt(engine, self.threejs_version, self.blender_version) + PLANNING_NOTE
         if shot is not None and any(a.role.in_scene for a in shot.assets):
             text += BLENDER_ASSETS if engine == Engine.BLENDER else THREEJS_ASSETS.format()
         return text
@@ -344,7 +380,16 @@ class CodeGenerator:
                 f"{instruction}\n\nReply with the complete updated code, not a diff.")
 
     async def _ask(self, shot: Shot, content: str | list[dict]) -> CodeResult:
-        reply = await self.llm.complete(self.system(shot.engine, shot), [{"role": "user", "content": content}])
+        system = self.system(shot.engine, shot)
+        try:
+            reply = await self.llm.complete(system, [{"role": "user", "content": content}])
+        except ReasoningExhausted:
+            # One retry with the lowest effort and an explicit instruction to stop planning and write code.
+            if isinstance(content, str):
+                content = f"{content}\n\n{RETRY_NOTE}"
+            else:
+                content = [*content, {"type": "text", "text": RETRY_NOTE}]
+            reply = await self.llm.complete(system, [{"role": "user", "content": content}], effort="low")
         return extract_code(reply, shot.engine)
 
     async def aclose(self) -> None:

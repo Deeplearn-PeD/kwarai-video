@@ -136,6 +136,14 @@ class Workspace:
         _atomic_write(path, code.rstrip() + "\n" if code.strip() else "")
         return path
 
+    def scene_version(self, slug: str, shot: Shot, engine: Engine | None = None) -> str:
+        """A short content hash of the scene code, used to detect edits made since a page was loaded."""
+        import hashlib
+
+        path = self.scene_path(slug, shot, engine)
+        data = path.read_bytes() if path.is_file() else b""
+        return hashlib.sha1(data).hexdigest()[:12]
+
     def delete_scenes(self, slug: str, shot_id: str) -> None:
         for path in self.scenes_dir(slug).glob(f"{shot_id}.*"):
             path.unlink(missing_ok=True)

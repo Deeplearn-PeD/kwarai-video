@@ -234,6 +234,8 @@ def validate_code_shot(
         if a.role == AssetRole.REFERENCE and not vision and not a.note.strip():
             issues.append(Issue("warning", f"Reference {a.name}: this LLM is not sent images; "
                                            "describe what it shows in its note"))
+        if Path(a.file).suffix.lower() == ".blend" and shot.engine != Engine.BLENDER:
+            issues.append(Issue("error", f"Asset {a.name}: .blend files only work in Blender shots; use the .glb"))
     if sum(a.role == AssetRole.SOUNDTRACK for a in shot.assets) > 1:
         issues.append(Issue("error", "Only one soundtrack per shot"))
     try:

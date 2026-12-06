@@ -60,3 +60,24 @@ def test_make_asset_uses_label_for_unique_name(tmp_path):
     asset = make_asset("robot.glb", path, existing)
     assert asset.name == "robot_2" and asset.role == AssetRole.MODEL and "glTF" in asset.info
     assert make_asset("notes.txt", path, []) is None
+
+
+def test_saved_asset_metadata(tmp_path):
+    from kwarai_video.assets import describe_saved, read_meta, write_meta
+
+    summary = {"objects": 168, "meshes": 150, "materials": 9, "animated": False,
+               "bounds": {"size": [4.4, 2.2, 5.8], "center": [0, 0, 2.9]}}
+    blend = describe_saved(summary, "blend", "epidbot")
+    assert "Blender file, 168 object(s)" in blend and "size (4.4, 2.2, 5.8)" in blend and "Z-up" in blend
+    assert "collection 'epidbot'" in blend
+    glb = describe_saved(dict(summary, animated=True), "glb", "epidbot")
+    assert "size (4.4, 5.8, 2.2)" in glb and "center (0, 2.9, 0)" in glb and "Y-up" in glb
+    assert "includes its animation" in glb
+
+    path = tmp_path / "epidbot.blend"
+    path.write_bytes(b"x")
+    assert "Blender file (append" in inspect(path, AssetRole.MODEL)
+    write_meta(path, blend, "the hero robot", source={"shot": "s1"})
+    assert inspect(path, AssetRole.MODEL) == blend and read_meta(path)["source"] == {"shot": "s1"}
+    asset = make_asset("epidbot.blend", path, [])
+    assert asset.role == AssetRole.MODEL and asset.note == "the hero robot" and asset.info == blend

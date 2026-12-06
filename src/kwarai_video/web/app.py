@@ -6,19 +6,22 @@ import asyncio
 import json
 import re
 import shutil
+import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 
 from ..assets import ALL_EXTS, clean_name, fits, inspect, make_asset
 from ..assets import default_role as asset_role_for
+from ..assets import asset_name as make_asset_name
+from ..assets import describe_saved, write_meta
 from ..codegen import AnthropicCompatibleLLM, CodeGenerator, CodegenError
 from ..config import Settings, get_settings
 from ..jobs import JobManager, ValidationFailed, chosen_run
@@ -29,7 +32,8 @@ from ..models import (
     Role, RunStatus, Shot, ShotMode, new_id,
 )
 from ..payload import PayloadError, build_payload, prompt_labels, redact
-from ..renderers import Renderer
+from ..renderers import Renderer, RenderError
+from ..renderers.blender import OBJECTS_FILE
 from ..renderers.blender import BlenderRenderer, blender_version
 from ..renderers.threejs import ThreeJSRenderer
 from ..seedance import SeedanceClient
@@ -274,8 +278,19 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         attached = {a.file for a in shot.assets}
         project_files = sorted(f.name for f in ws.assets_dir(slug).glob("*")
                                if f.suffix.lower() in ALL_EXTS and f.name not in attached) if shot.engine.is_code else []
+        editor_config = None
+        if shot.engine.is_code:
+            editor_config = {
+                "language": "python" if shot.engine == Engine.BLENDER else "javascript",
+                "engine": shot.engine.value,
+                "saveUrl": f"{shot_url(slug, shot_id)}/code",
+                "version": ws.scene_version(slug, shot),
+                "monacoBase": f"{settings.monaco_cdn.rstrip('/')}/monaco-editor@{settings.monaco_version}/min",
+                "threeUrl": threejs.import_map()["imports"]["three"],
+                "assets": [{"name": a.name, "role": a.role.value, "file": a.file} for a in shot.assets if a.role.in_scene],
+            }
         return render(request, "shot.html", project=project, shot=shot, idx=idx, code=code,
-                      project_files=project_files,
+                      project_files=project_files, editor_config=editor_config,
                       labels=prompt_labels(shot), effective=_safe_merge(shot, project),
                       effective_render=_safe_render(shot, project))
 
@@ -308,8 +323,6 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         except (ValidationError, ValueError) as exc:
             ws.save(project)
             return back(shot_url(slug, shot_id), err=_first_error(exc))
-        if "code" in form and shot.engine.is_code:
-            ws.write_scene(slug, shot, str(form["code"]).replace("\r\n", "\n"))
         new_engine = Engine(str(form.get("engine", shot.engine)))
         if new_engine != shot.engine:
             shot.engine = new_engine
@@ -442,6 +455,46 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         msg = ("Code revised" if feedback.strip() else "Code generated") + (f": {note}" if note else "")
         return back(shot_url(slug, shot_id) + "#code", msg=msg)
 
+    @app.post("/p/{slug}/shots/{shot_id}/code")
+    def save_code(request: Request, slug: str, shot_id: str, code: Annotated[str, Form()] = "",
+                  version: Annotated[str, Form()] = "", force: Annotated[str, Form()] = ""):
+        """Save the scene code from the Code tab: JSON for the editor's in-place save, a redirect otherwise.
+
+        `version` is the scene version the editor loaded. If the file changed since (LLM generation, revision or
+        auto-repair), the save is refused unless `force` is set, so a stale page cannot wipe newer code.
+        """
+        _, shot = code_shot(slug, shot_id)
+        fetch = bool(request.headers.get("x-fetch"))
+        current = ws.scene_version(slug, shot)
+        if version and version != current and not force:
+            if fetch:
+                return JSONResponse({"ok": False, "conflict": True, "version": current}, status_code=409)
+            return back(shot_url(slug, shot_id) + "#code",
+                        err="The code changed since you opened it (LLM or auto-repair); your edit was not saved")
+        path = ws.write_scene(slug, shot, code.replace("\r\n", "\n"))
+        if fetch:
+            return {"ok": True, "bytes": path.stat().st_size, "lines": code.count("\n") + 1 if code else 0,
+                    "version": ws.scene_version(slug, shot)}
+        return back(shot_url(slug, shot_id) + "#code", msg="Code saved")
+
+    @app.get("/p/{slug}/shots/{shot_id}/code/version")
+    def code_version(slug: str, shot_id: str):
+        _, shot = code_shot(slug, shot_id)
+        return JSONResponse({"version": ws.scene_version(slug, shot)}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/p/{slug}/shots/{shot_id}/runs/{run_id}/restore-code")
+    def restore_code(slug: str, shot_id: str, run_id: str):
+        """Put the code a take was rendered with back into the shot's scene file."""
+        _, shot = code_shot(slug, shot_id)
+        if not re.fullmatch(r"[\w-]+", run_id):
+            raise HTTPException(400, "invalid run id")
+        run = ws.load_run(slug, shot_id, run_id)
+        if not run.code_file or run.engine != shot.engine:
+            return back(shot_url(slug, shot_id) + "#code", err="That take has no code for this engine")
+        source = ws.run_file(slug, shot_id, run_id, run.code_file)
+        ws.write_scene(slug, shot, source.read_text(encoding="utf-8"))
+        return back(shot_url(slug, shot_id) + "#code", msg=f"Restored the code of take {run_id}")
+
     @app.get("/p/{slug}/shots/{shot_id}/code/raw")
     def raw_code(slug: str, shot_id: str):
         _, shot = code_shot(slug, shot_id)
@@ -532,14 +585,79 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         return back(assets_url(slug, shot_id), msg="Asset removed from the shot (the file stays in assets/)")
 
     # ----- runs --------------------------------------------------------------------------
-    def runs_partial(request: Request, slug: str, shot_id: str, err: str | None = None):
+    def runs_partial(request: Request, slug: str, shot_id: str, err: str | None = None, msg: str | None = None,
+                     open_save: str | None = None):
         project = load(slug)
         shot = get_shot(project, shot_id)
         runs = ws.list_runs(slug, shot_id)
         take = chosen_run(shot, runs)
         polling = any(not r.status.terminal for r in runs)
+        manifests = {}  # saveable objects of successful Blender takes (None = not scanned yet)
+        for r in runs:
+            if r.engine == Engine.BLENDER and r.status == RunStatus.SUCCEEDED and r.code_file:
+                path = ws.run_dir(slug, shot_id, r.id) / OBJECTS_FILE
+                manifests[r.id] = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
         return render(request, "_runs.html", project=project, shot=shot, runs=runs, take=take,
-                      polling=polling, err=err)
+                      polling=polling, err=err, msg=msg, manifests=manifests, open_save=open_save)
+
+    def blender_take(slug: str, shot_id: str, run_id: str):
+        """A successful Blender take, its code, and the asset files it used."""
+        if not re.fullmatch(r"[\w-]+", run_id):
+            raise HTTPException(400, "invalid run id")
+        run = ws.load_run(slug, shot_id, run_id)
+        if run.engine != Engine.BLENDER or run.status != RunStatus.SUCCEEDED or not run.code_file:
+            raise HTTPException(400, "only successful Blender takes can be saved as assets")
+        code = ws.run_file(slug, shot_id, run_id, run.code_file).read_text(encoding="utf-8")
+        assets = {name: ws.assets_dir(slug) / file for name, file in run.assets.items()
+                  if (ws.assets_dir(slug) / file).is_file()}
+        renderer = jobs.renderers.get(Engine.BLENDER)
+        if renderer is None or not hasattr(renderer, "export_asset"):
+            raise HTTPException(400, "the Blender renderer is not available")
+        return run, code, assets, renderer
+
+    @app.post("/p/{slug}/shots/{shot_id}/runs/{run_id}/scan-objects", response_class=HTMLResponse)
+    async def scan_objects(request: Request, slug: str, shot_id: str, run_id: str):
+        run, code, assets, renderer = blender_take(slug, shot_id, run_id)
+        try:
+            await renderer.scan_objects(code, run.render, ws.run_dir(slug, shot_id, run_id), assets)
+        except RenderError as exc:
+            return runs_partial(request, slug, shot_id, err=f"Could not list the objects: {exc}")
+        return runs_partial(request, slug, shot_id, open_save=run_id)
+
+    @app.post("/p/{slug}/shots/{shot_id}/runs/{run_id}/save-asset", response_class=HTMLResponse)
+    async def save_asset(request: Request, slug: str, shot_id: str, run_id: str):
+        project = load(slug)
+        shot = get_shot(project, shot_id)
+        run, code, assets, renderer = blender_take(slug, shot_id, run_id)
+        form = await request.form()
+        kind, _, name = str(form.get("target", "")).partition(":")
+        formats = {f for f in form.getlist("formats") if f in ("blend", "glb")}
+        if kind not in ("collection", "object") or not name:
+            return runs_partial(request, slug, shot_id, err="Choose an object to save", open_save=run_id)
+        if not formats:
+            return runs_partial(request, slug, shot_id, err="Choose at least one format (.blend or .glb)",
+                                open_save=run_id)
+        stem = make_asset_name(str(form.get("asset_name", "")).strip() or name, set())
+        keep_animation = form.get("keep_animation") == "on"
+        note = str(form.get("note", "")).strip()
+        note = note or f"{name}, saved from shot \u201c{shot.title}\u201d"
+        with tempfile.TemporaryDirectory(prefix="kwarai-asset-") as tmp:
+            try:
+                outputs, summary = await renderer.export_asset(
+                    code, run.render, assets, kind, name, stem, formats, keep_animation, Path(tmp),
+                    recenter=form.get("recenter") == "on")
+            except RenderError as exc:
+                return runs_partial(request, slug, shot_id, err=f"Saving failed: {exc}\n{exc.log[-1500:]}")
+            saved = []
+            for fmt, path in sorted(outputs.items()):
+                with open(path, "rb") as fh:
+                    filename = ws.import_asset(slug, path.name, fh)
+                write_meta(ws.asset_path(slug, filename), describe_saved(summary, fmt, stem), note,
+                           source={"shot": shot.id, "take": run_id, "kind": kind, "name": name})
+                saved.append(filename)
+        return runs_partial(request, slug, shot_id, msg=(
+            f"Saved {' and '.join(saved)} to the project's assets. Attach it from the Scene assets panel "
+            "of any shot (\u201cAttach a project file\u201d)."))
 
     @app.get("/p/{slug}/shots/{shot_id}/runs", response_class=HTMLResponse)
     def list_runs(request: Request, slug: str, shot_id: str):

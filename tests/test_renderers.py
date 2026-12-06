@@ -113,3 +113,66 @@ async def test_blender_imports_gltf_and_loads_texture(tmp_path):
     run.mkdir()
     await BlenderRenderer().render_frames(ASSET_PY, TINY, run, _assets(tmp_path))
     assert "IMPORTED 1 IMAGE 64" in (run / "render.log").read_text()
+
+
+ORGANISED_PY = """import bpy, math
+robot = bpy.data.collections.new("Robot")
+bpy.context.scene.collection.children.link(robot)
+root = bpy.data.objects.new("RobotRoot", None)
+robot.objects.link(root)
+bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, 0))
+body = bpy.context.active_object
+for c in body.users_collection:
+    c.objects.unlink(body)
+robot.objects.link(body)
+body.parent = root
+mat = bpy.data.materials.new("Glow"); mat.use_nodes = True
+body.data.materials.append(mat)
+root.location = (3, 4, 2); root.keyframe_insert("location", frame=1)
+root.location = (0, 0, 2); root.keyframe_insert("location", frame=KW["frame_end"])
+bpy.ops.mesh.primitive_plane_add(size=4)  # a root object outside any collection
+bpy.context.active_object.name = "Floor"
+cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+cam.location = (0, -10, 2); cam.rotation_euler = (math.radians(85), 0, 0)
+bpy.context.scene.collection.objects.link(cam); bpy.context.scene.camera = cam
+"""
+
+
+@needs_blender
+async def test_blender_lists_exports_and_reuses_objects(tmp_path):
+    import json
+
+    from kwarai_video.assets import inspect
+    from kwarai_video.models import AssetRole
+
+    run = tmp_path / "run"
+    run.mkdir()
+    await BlenderRenderer().render_frames(ORGANISED_PY, TINY, run)
+    items = {i["name"]: i for i in json.loads((run / "objects.json").read_text())}
+    assert items["Robot"]["kind"] == "collection" and items["Robot"]["meshes"] == 1 and items["Robot"]["animated"]
+    assert items["Floor"]["kind"] == "object" and "cam" not in items
+
+    out = tmp_path / "out"
+    outputs, summary = await BlenderRenderer().export_asset(
+        ORGANISED_PY, TINY, None, "collection", "Robot", "robot", {"blend", "glb"}, False, out)
+    assert summary["bounds"]["center"][:2] == [0.0, 0.0] and summary["bounds"]["center"][2] == 0.5  # recentred
+    assert not summary["animated"]
+    assert "1 mesh(es)" in inspect(outputs["glb"], AssetRole.MODEL)
+
+    reuse = tmp_path / "reuse"
+    reuse.mkdir()
+    code = """import bpy, math
+with bpy.data.libraries.load(KW["assets"]["robot"], link=False) as (src, dst):
+    dst.collections = list(src.collections)
+for c in dst.collections:
+    bpy.context.scene.collection.children.link(c)
+    print("APPENDED", c.name, sorted(o.name for o in c.all_objects))
+cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+cam.location = (0, -6, 1); cam.rotation_euler = (math.radians(85), 0, 0)
+bpy.context.scene.collection.objects.link(cam); bpy.context.scene.camera = cam
+"""
+    await BlenderRenderer().render_frames(code, TINY, reuse, {"robot": outputs["blend"]})
+    assert "APPENDED Robot ['Cube', 'RobotRoot']" in (reuse / "render.log").read_text()
+
+    scanned = await BlenderRenderer().scan_objects(ORGANISED_PY, TINY, tmp_path / "run")
+    assert {i["name"] for i in scanned} == set(items)
