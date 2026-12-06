@@ -17,12 +17,14 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 
-from ..codegen import AnthropicCompatibleLLM, CodeGenerator, CodegenError, brief, system_prompt
+from ..assets import ALL_EXTS, clean_name, fits, inspect, make_asset
+from ..assets import default_role as asset_role_for
+from ..codegen import AnthropicCompatibleLLM, CodeGenerator, CodegenError
 from ..config import Settings, get_settings
 from ..jobs import JobManager, ValidationFailed, chosen_run
 from ..media import kind_for_path
 from ..models import (
-    ENGINE_LABELS, MODE_LABELS, MODEL_LABELS, RATIOS, RENDER_RATIOS, RESOLUTIONS, SHORT_SIDE, BlenderEngine, Engine,
+    ASSET_ROLE_LABELS, AssetRole, ENGINE_LABELS, MODE_LABELS, MODEL_LABELS, RATIOS, RENDER_RATIOS, RESOLUTIONS, SHORT_SIDE, BlenderEngine, Engine,
     MediaKind, MediaRef, MediaSource, ModelVariant, OutputParams, ParamOverrides, RenderOverrides, RenderSettings,
     Role, RunStatus, Shot, ShotMode, new_id,
 )
@@ -42,7 +44,9 @@ templates.env.globals.update(
     MODE_LABELS=MODE_LABELS, MODEL_LABELS=MODEL_LABELS, RATIOS=RATIOS, RESOLUTIONS=RESOLUTIONS,
     ModelVariant=ModelVariant, ShotMode=ShotMode, Role=Role, MediaKind=MediaKind, MediaSource=MediaSource,
     RunStatus=RunStatus, quote=quote, Engine=Engine, ENGINE_LABELS=ENGINE_LABELS, RENDER_RATIOS=RENDER_RATIOS,
-    RENDER_RESOLUTIONS=list(SHORT_SIDE), BlenderEngine=BlenderEngine,
+    RENDER_RESOLUTIONS=list(SHORT_SIDE), BlenderEngine=BlenderEngine, AssetRole=AssetRole,
+    ASSET_ROLE_LABELS=ASSET_ROLE_LABELS, asset_fits=fits,
+    ASSET_ACCEPT=",".join(sorted(ALL_EXTS)),
 )
 
 ROLE_LABELS = {
@@ -72,6 +76,7 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
                                settings.llm_max_tokens, settings.llm_effort, settings.llm_timeout),
         threejs_version=settings.threejs_version,
         blender_version=blender_version(settings.blender_bin) or "4.2+",
+        vision=settings.vision,
     )
     jobs = JobManager(ws, client, uploader, settings.max_concurrency, settings.poll_interval,
                       codegen=codegen, renderers=renderers, render_concurrency=settings.render_concurrency,
@@ -97,6 +102,7 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         "workspace": str(ws.root),
         "llm": codegen.ready,
         "llm_model": settings.llm_model,
+        "llm_vision": codegen.vision,
         "renderers": {e.value: jobs.renderer_status(e) for e in Engine if e.is_code},
     }
 
@@ -243,6 +249,8 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
                                                    "selected_run": None})
         for m in copy.media:
             m.id = new_id()
+        for a in copy.assets:
+            a.id = new_id()
         project.shots.insert(project.shot_index(shot_id) + 1, copy)
         ws.save(project)
         ws.copy_scenes(slug, shot_id, copy.id)
@@ -263,7 +271,11 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         shot = get_shot(project, shot_id)
         idx = project.shot_index(shot_id)
         code = ws.read_scene(slug, shot) if shot.engine.is_code else ""
+        attached = {a.file for a in shot.assets}
+        project_files = sorted(f.name for f in ws.assets_dir(slug).glob("*")
+                               if f.suffix.lower() in ALL_EXTS and f.name not in attached) if shot.engine.is_code else []
         return render(request, "shot.html", project=project, shot=shot, idx=idx, code=code,
+                      project_files=project_files,
                       labels=prompt_labels(shot), effective=_safe_merge(shot, project),
                       effective_render=_safe_render(shot, project))
 
@@ -315,8 +327,10 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
             settings_ = _safe_render(shot, project)
             prompt = None
             if settings_:
-                prompt = f"SYSTEM:\n{system_prompt(shot.engine, codegen.threejs_version, codegen.blender_version)}"
-                prompt += f"\n\nUSER:\n{brief(project, shot, settings_)}"
+                prompt = f"SYSTEM:\n{codegen.system(shot.engine, shot)}\n\nUSER:\n{codegen.brief(project, shot, settings_)}"
+                refs = sum(a.role == AssetRole.REFERENCE for a in shot.assets)
+                if refs and codegen.vision:
+                    prompt += f"\n\n(+ {refs} reference image(s) attached)"
             return render(request, "_preview.html", issues=issues, payload=prompt, payload_error=None,
                           payload_label="LLM prompt")
         payload, payload_error = None, None
@@ -418,9 +432,9 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
             return back(shot_url(slug, shot_id) + "#code", err="Write a prompt for the shot first")
         try:
             if feedback.strip():
-                result = await codegen.revise(project, shot, settings_, current, feedback)
+                result = await codegen.revise(project, shot, settings_, current, feedback, ws.assets_dir(slug))
             else:
-                result = await codegen.generate(project, shot, settings_)
+                result = await codegen.generate(project, shot, settings_, ws.assets_dir(slug))
         except CodegenError as exc:
             return back(shot_url(slug, shot_id) + "#code", err=f"Code generation failed: {exc}")
         ws.write_scene(slug, shot, result.code)
@@ -441,14 +455,81 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
             raise HTTPException(400, "not a Three.js shot")
         settings_ = _safe_render(shot, project) or RenderSettings()
         src = f"/p/{slug}/shots/{shot_id}/code/raw"
+        assets = {a.name: f"/files/{slug}/assets/{quote(a.file)}" for a in shot.assets if a.role.in_scene}
         if run:
             if not re.fullmatch(r"[\w-]+", run):
                 raise HTTPException(400, "invalid run id")
             r = ws.load_run(slug, shot_id, run)
             src = f"/files/{slug}/renders/{shot_id}/{run}/{r.code_file or 'scene.js'}"
             settings_ = r.render or settings_
-        return HTMLResponse(threejs.html(settings_, f"{src}?v={new_id()}", mode="live"),
+        return HTMLResponse(threejs.html(settings_, f"{src}?v={new_id()}", mode="live", assets=assets),
                             headers={"Cache-Control": "no-store"})
+
+    # ----- scene assets (code-driven engines) -----------------------------------------------
+    def assets_url(slug: str, shot_id: str) -> str:
+        return shot_url(slug, shot_id) + "#assets"
+
+    @app.post("/p/{slug}/shots/{shot_id}/assets/upload")
+    def upload_assets(slug: str, shot_id: str, files: Annotated[list[UploadFile], File()],
+                      role: Annotated[str, Form()] = ""):
+        project, shot = code_shot(slug, shot_id)
+        wanted = AssetRole(role) if role else None
+        added, rejected = [], []
+        for f in files:
+            if not f.filename:
+                continue
+            if (wanted and not fits(wanted, f.filename)) or (not wanted and asset_role_for(f.filename) is None):
+                rejected.append(f.filename)
+                continue
+            name = ws.import_asset(slug, f.filename, f.file)
+            asset = make_asset(name, ws.asset_path(slug, name), shot.assets, wanted, label=f.filename)
+            shot.assets.append(asset)
+            added.append(asset.name)
+        ws.save(project)
+        msg = (f"Added {', '.join(added)}. Regenerate or revise the code so it uses them." if added else None)
+        err = f"Unsupported for this role: {', '.join(rejected)}" if rejected else None
+        return back(assets_url(slug, shot_id), msg=msg, err=err)
+
+    @app.post("/p/{slug}/shots/{shot_id}/assets/attach")
+    def attach_asset(slug: str, shot_id: str, file: Annotated[str, Form()]):
+        project, shot = code_shot(slug, shot_id)
+        try:
+            path = ws.asset_path(slug, file)
+        except ValueError:
+            raise HTTPException(400, "invalid file")
+        if not path.is_file():
+            return back(assets_url(slug, shot_id), err=f"{file} is not in the project's assets")
+        asset = make_asset(file, path, shot.assets)
+        if asset is None:
+            return back(assets_url(slug, shot_id), err=f"{file} is not a supported asset type")
+        shot.assets.append(asset)
+        ws.save(project)
+        return back(assets_url(slug, shot_id), msg=f"Attached {asset.name}")
+
+    @app.post("/p/{slug}/shots/{shot_id}/assets/{asset_id}")
+    def update_asset(slug: str, shot_id: str, asset_id: str, role: Annotated[AssetRole, Form()],
+                     name: Annotated[str, Form()], note: Annotated[str, Form()] = ""):
+        project, shot = code_shot(slug, shot_id)
+        asset = next((a for a in shot.assets if a.id == asset_id), None)
+        if asset is None:
+            raise HTTPException(404, "asset not found")
+        if not fits(role, asset.file):
+            return back(assets_url(slug, shot_id), err=f"{asset.file} cannot be used as {ASSET_ROLE_LABELS[role]}")
+        new_name = clean_name(name) or asset.name
+        if any(a.name == new_name for a in shot.assets if a.id != asset_id):
+            return back(assets_url(slug, shot_id), err=f"Another asset is already named {new_name}")
+        if role != asset.role:
+            asset.info = inspect(ws.asset_path(slug, asset.file), role)
+        asset.role, asset.name, asset.note = role, new_name, note.strip()
+        ws.save(project)
+        return back(assets_url(slug, shot_id), msg=f"Saved {asset.name}")
+
+    @app.post("/p/{slug}/shots/{shot_id}/assets/{asset_id}/delete")
+    def delete_asset(slug: str, shot_id: str, asset_id: str):
+        project, shot = code_shot(slug, shot_id)
+        shot.assets = [a for a in shot.assets if a.id != asset_id]
+        ws.save(project)
+        return back(assets_url(slug, shot_id), msg="Asset removed from the shot (the file stays in assets/)")
 
     # ----- runs --------------------------------------------------------------------------
     def runs_partial(request: Request, slug: str, shot_id: str, err: str | None = None):

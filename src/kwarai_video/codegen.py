@@ -11,7 +11,11 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from .models import Engine, Project, RenderSettings, Shot
+import base64
+import io
+from pathlib import Path
+
+from .models import AssetRole, Engine, Project, RenderSettings, SceneAsset, Shot
 
 BLENDER_CONTRACT = """\
 You write Python scripts for Blender {blender_version} that build and animate a 3D scene, rendered headlessly.
@@ -31,7 +35,8 @@ What your script must do:
   constraints. Make motion smooth and purposeful, and keep the subject well framed by the camera throughout.
 - Prefer creating data directly through bpy.data (meshes, objects, materials) or bmesh. `bpy.ops` mesh
   primitives are fine, but never rely on selection or the active object you did not just set yourself.
-- Use only Blender's bundled Python and modules. No network access, no external files, textures or add-ons.
+- Use only Blender's bundled Python and modules. No network access and no add-ons. Do not read any file
+  except the asset files listed in the request (if any).
 - Write for the current Blender API: e.g. `Principled BSDF` input names like "Base Color", "Emission Color",
   "Emission Strength"; `scene.eevee` settings; materials need `use_nodes = True`.
 
@@ -45,9 +50,10 @@ also drives a live preview.
 The module contract:
 - `import * as THREE from 'three';` Add-ons are available as 'three/addons/...' (e.g.
   'three/addons/geometries/RoundedBoxGeometry.js', 'three/addons/math/SimplexNoise.js'). Nothing else can be
-  imported and there is no network access: no external textures, models, fonts or HDR files.
+  imported and there is no network access. Do not load any file except the asset URLs listed in the request
+  (if any).
 - Export a default (optionally async) function:
-      export default async function createScene({{ THREE, renderer, width, height, fps, duration, seed, random }})
+      export default async function createScene({{ THREE, renderer, width, height, fps, duration, seed, random, assets }})
   `renderer` is an existing THREE.WebGLRenderer already sized to width x height; you may configure it
   (shadowMap, toneMapping, outputColorSpace, setClearColor) but must not resize it, replace it or touch the DOM.
   `random()` is a seeded PRNG returning [0, 1); use it instead of Math.random so renders are reproducible.
@@ -58,6 +64,40 @@ The module contract:
 
 Reply with one complete module in a single ```javascript fenced block. Put any short explanation before the
 block."""
+
+
+BLENDER_ASSETS = """
+
+Asset files: `KW["assets"]` maps each asset name listed in the request to an absolute file path.
+- 3D models: `bpy.ops.import_scene.gltf(filepath=...)` (.glb/.gltf), `bpy.ops.wm.obj_import`, `bpy.ops.wm.stl_import`,
+  `bpy.ops.wm.ply_import`, `bpy.ops.import_scene.fbx`. Right after an import, the new objects are
+  `bpy.context.selected_objects`: parent the roots to an Empty to place, scale and animate the model as one.
+  glTF and OBJ are Y-up and the importers convert them to Blender's Z-up. Use the reported size to scale models.
+  glTF animations become Actions on the imported objects; keep or retime their keyframes to fit the frame range.
+- Textures: `bpy.data.images.load(path)` in an Image Texture node; set `image.colorspace_settings.name =
+  "Non-Color"` for normal, roughness and other data maps.
+- HDRIs: in the World node tree, an Environment Texture node with `bpy.data.images.load(path)` feeding Background.
+- Fonts: `bpy.data.fonts.load(path)`, assigned to a text curve's `.font`."""
+
+THREEJS_ASSETS = """
+
+Asset files: `assets` maps each asset name listed in the request to a URL. Load them inside createScene with
+`await loader.loadAsync(url)` so everything is ready before the first frame:
+- glTF/GLB: `import {{ GLTFLoader }} from 'three/addons/loaders/GLTFLoader.js'`, then `scene.add(gltf.scene)`.
+  To play a glTF animation, create a THREE.AnimationMixer, start the clip's action, and call `mixer.setTime(t)`
+  in update() (never mixer.update with real time).
+- OBJ / FBX / STL / PLY: OBJLoader, FBXLoader, STLLoader (returns a geometry), PLYLoader (returns a geometry) from
+  'three/addons/loaders/...'.
+- Textures: `await new THREE.TextureLoader().loadAsync(url)`; set `texture.colorSpace = THREE.SRGBColorSpace` for
+  colour maps only.
+- HDRIs: RGBELoader ('three/addons/loaders/RGBELoader.js') for .hdr, EXRLoader for .exr; set
+  `texture.mapping = THREE.EquirectangularReflectionMapping`, then `scene.environment` (and `scene.background`).
+- Fonts: TTFLoader ('three/addons/loaders/TTFLoader.js') gives JSON for `new Font(json)` ('three/addons/loaders/
+  FontLoader.js'), used with TextGeometry ('three/addons/geometries/TextGeometry.js').
+Scale and centre models using the reported sizes or a THREE.Box3 computed after loading."""
+
+MAX_REFERENCE_IMAGES = 8
+REFERENCE_MAX_SIDE = 1568
 
 
 class CodegenError(RuntimeError):
@@ -181,7 +221,7 @@ def system_prompt(engine: Engine, threejs_version: str = "0.170.0", blender_vers
     raise ValueError(f"engine {engine} does not use generated code")
 
 
-def brief(project: Project, shot: Shot, settings: RenderSettings) -> str:
+def brief(project: Project, shot: Shot, settings: RenderSettings, vision: bool = False) -> str:
     """The shot description given to the LLM."""
     width, height = settings.size
     parts = [f"Project: {project.name}"]
@@ -193,6 +233,8 @@ def brief(project: Project, shot: Shot, settings: RenderSettings) -> str:
     if shot.script_text.strip():
         parts.append(f"Script excerpt (narrative context):\n{shot.script_text.strip()}")
     parts.append(f"What the shot must show:\n{shot.prompt.strip() or shot.script_text.strip()}")
+    if section := _assets_section(shot, vision):
+        parts.append(section)
     output = (f"Output: {width}x{height} px, {settings.fps} fps, {settings.duration:g} s "
               f"({settings.frame_count} frames)")
     if shot.engine == Engine.BLENDER:
@@ -201,47 +243,109 @@ def brief(project: Project, shot: Shot, settings: RenderSettings) -> str:
     return "\n\n".join(parts)
 
 
+def _describe(asset: SceneAsset) -> str:
+    text = f"`{asset.name}` ({asset.file}"
+    text += f"; {asset.info})" if asset.info else ")"
+    return text + (f": {asset.note.strip()}" if asset.note.strip() else "")
+
+
+def _assets_section(shot: Shot, vision: bool) -> str:
+    scene = [a for a in shot.assets if a.role.in_scene]
+    refs = [a for a in shot.assets if a.role == AssetRole.REFERENCE]
+    sound = [a for a in shot.assets if a.role == AssetRole.SOUNDTRACK]
+    lines: list[str] = []
+    if scene:
+        lines.append("Asset files to use in the scene (look them up by name):")
+        for role in (AssetRole.MODEL, AssetRole.TEXTURE, AssetRole.HDRI, AssetRole.FONT):
+            lines += [f"- {role.value}: {_describe(a)}" for a in scene if a.role == role]
+    if refs:
+        how = ("attached as images" if vision
+               else "you cannot see them, so rely on these descriptions")
+        lines.append(f"Reference images ({how}); match what they show, do not load them as files:")
+        lines += [f"- {_describe(a)}" for a in refs[:MAX_REFERENCE_IMAGES]]
+    if sound:
+        lines.append("Soundtrack (added to the video after rendering; time key moments to it if the notes say so):")
+        lines += [f"- {_describe(a)}" for a in sound]
+    return "\n".join(lines)
+
+
+def _image_block(path: Path) -> dict | None:
+    from PIL import Image
+
+    try:
+        with Image.open(path) as im:
+            im = im.convert("RGB")
+            im.thumbnail((REFERENCE_MAX_SIDE, REFERENCE_MAX_SIDE))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=85)
+    except OSError:
+        return None
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                        "data": base64.standard_b64encode(buf.getvalue()).decode()}}
+
+
 class CodeGenerator:
-    def __init__(self, llm: LLM, threejs_version: str = "0.170.0", blender_version: str = "4.2+"):
+    def __init__(self, llm: LLM, threejs_version: str = "0.170.0", blender_version: str = "4.2+",
+                 vision: bool = False):
         self.llm = llm
         self.threejs_version = threejs_version
         self.blender_version = blender_version
+        self.vision = vision  # send reference images to the LLM as images
 
     @property
     def ready(self) -> bool:
         return self.llm.ready
 
-    def _system(self, engine: Engine) -> str:
-        return system_prompt(engine, self.threejs_version, self.blender_version)
+    def system(self, engine: Engine, shot: Shot | None = None) -> str:
+        text = system_prompt(engine, self.threejs_version, self.blender_version)
+        if shot is not None and any(a.role.in_scene for a in shot.assets):
+            text += BLENDER_ASSETS if engine == Engine.BLENDER else THREEJS_ASSETS.format()
+        return text
 
-    async def generate(self, project: Project, shot: Shot, settings: RenderSettings) -> CodeResult:
+    def brief(self, project: Project, shot: Shot, settings: RenderSettings) -> str:
+        return brief(project, shot, settings, self.vision)
+
+    async def generate(self, project: Project, shot: Shot, settings: RenderSettings,
+                       assets_dir: Path | None = None) -> CodeResult:
         """Write scene code from scratch for a shot."""
-        msg = brief(project, shot, settings) + "\n\nWrite the complete code for this shot."
-        return await self._ask(shot.engine, [{"role": "user", "content": msg}])
+        text = self.brief(project, shot, settings) + "\n\nWrite the complete code for this shot."
+        return await self._ask(shot, self._content(shot, text, assets_dir))
 
     async def revise(self, project: Project, shot: Shot, settings: RenderSettings, code: str,
-                     feedback: str) -> CodeResult:
+                     feedback: str, assets_dir: Path | None = None) -> CodeResult:
         """Change existing code according to the user's feedback."""
-        return await self._ask(shot.engine, _with_code(project, shot, settings, code,
-                                                       f"Revise the code as follows:\n{feedback.strip()}"))
+        text = self._with_code(project, shot, settings, code, f"Revise the code as follows:\n{feedback.strip()}")
+        return await self._ask(shot, self._content(shot, text, assets_dir))
 
     async def repair(self, project: Project, shot: Shot, settings: RenderSettings, code: str,
                      error_log: str) -> CodeResult:
         """Fix code that failed to render, given the renderer's error output."""
         instruction = ("Rendering this code failed. Fix the error while keeping the intended scene and motion.\n\n"
                        f"Renderer output (tail):\n```\n{error_log.strip()[-6000:]}\n```")
-        return await self._ask(shot.engine, _with_code(project, shot, settings, code, instruction))
+        text = self._with_code(project, shot, settings, code, instruction)
+        return await self._ask(shot, text)
 
-    async def _ask(self, engine: Engine, messages: list[dict]) -> CodeResult:
-        reply = await self.llm.complete(self._system(engine), messages)
-        return extract_code(reply, engine)
+    def _content(self, shot: Shot, text: str, assets_dir: Path | None) -> str | list[dict]:
+        """The user message: reference images first (when the LLM can see images), then the text."""
+        refs = [a for a in shot.assets if a.role == AssetRole.REFERENCE][:MAX_REFERENCE_IMAGES]
+        if not (self.vision and refs and assets_dir):
+            return text
+        blocks: list[dict] = []
+        for a in refs:
+            block = _image_block(assets_dir / a.file)
+            if block:
+                blocks += [{"type": "text", "text": f"Reference image `{a.name}`:"}, block]
+        return blocks + [{"type": "text", "text": text}] if blocks else text
+
+    def _with_code(self, project: Project, shot: Shot, settings: RenderSettings, code: str,
+                   instruction: str) -> str:
+        lang = "python" if shot.engine == Engine.BLENDER else "javascript"
+        return (f"{self.brief(project, shot, settings)}\n\nCurrent code:\n```{lang}\n{code.strip()}\n```\n\n"
+                f"{instruction}\n\nReply with the complete updated code, not a diff.")
+
+    async def _ask(self, shot: Shot, content: str | list[dict]) -> CodeResult:
+        reply = await self.llm.complete(self.system(shot.engine, shot), [{"role": "user", "content": content}])
+        return extract_code(reply, shot.engine)
 
     async def aclose(self) -> None:
         await self.llm.aclose()
-
-
-def _with_code(project: Project, shot: Shot, settings: RenderSettings, code: str, instruction: str) -> list[dict]:
-    lang = "python" if shot.engine == Engine.BLENDER else "javascript"
-    msg = (f"{brief(project, shot, settings)}\n\nCurrent code:\n```{lang}\n{code.strip()}\n```\n\n{instruction}\n\n"
-           "Reply with the complete updated code, not a diff.")
-    return [{"role": "user", "content": msg}]

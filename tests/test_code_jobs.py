@@ -111,3 +111,49 @@ async def test_seedance_shot_continues_from_code_shot(ws, project):
         (done,) = await wait_terminal(ws, project.slug, second.id)
         assert done.status == RunStatus.SUCCEEDED
         assert ark.created[0]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+
+async def test_assets_reach_renderer_and_soundtrack_is_muxed(ws, project):
+    import subprocess
+
+    from kwarai_video.models import AssetRole, SceneAsset
+
+    from .fakes import make_glb, make_wav
+
+    make_glb(ws.assets_dir(project.slug) / "robot.glb")
+    make_wav(ws.assets_dir(project.slug) / "beat.wav", seconds=3)
+    (shot,) = add_shots(ws, project, code_shot(assets=[
+        SceneAsset(role=AssetRole.MODEL, file="robot.glb", name="robot"),
+        SceneAsset(role=AssetRole.SOUNDTRACK, file="beat.wav", name="beat"),
+    ]))
+    ws.write_scene(project.slug, shot, GOOD_JS)
+    jm, renderer = manager(ws)
+    run = jm.submit(project.slug, shot.id)
+    (done,) = await wait_terminal(ws, project.slug, shot.id)
+    assert done.status == RunStatus.SUCCEEDED, done.error
+    assert renderer.assets[0] == {"robot": ws.assets_dir(project.slug) / "robot.glb"}  # soundtrack not a scene asset
+    assert done.assets == {"robot": "robot.glb", "beat": "beat.wav"}
+    video = ws.run_dir(project.slug, shot.id, run.id) / "video.mp4"
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type:format=duration",
+                          "-of", "csv=p=0", str(video)], capture_output=True, text=True).stdout
+    assert "audio" in out and "video" in out
+    duration = float([ln for ln in out.split() if ln.replace(".", "").isdigit()][-1])
+    assert 0.9 < duration < 1.3  # audio trimmed to the 1 s render, not 3 s
+
+
+async def test_asset_validation(ws, project):
+    from kwarai_video.models import AssetRole, SceneAsset
+
+    (shot,) = add_shots(ws, project, code_shot(assets=[
+        SceneAsset(role=AssetRole.MODEL, file="gone.glb", name="gone"),
+        SceneAsset(role=AssetRole.MODEL, file="pic.png", name="pic"),
+        SceneAsset(role=AssetRole.SOUNDTRACK, file="a.wav", name="a"),
+        SceneAsset(role=AssetRole.SOUNDTRACK, file="b.wav", name="a"),
+        SceneAsset(role=AssetRole.REFERENCE, file="ref.png", name="ref"),
+    ]))
+    ws.write_scene(project.slug, shot, GOOD_JS)
+    jm, _ = manager(ws, codegen=make_codegen()[0])
+    messages = [i.message for i in jm.validate(ws.load(project.slug), ws.load(project.slug).shot(shot.id))]
+    text = "\n".join(messages)
+    assert "gone.glb is missing" in text and "a .png file cannot be a model" in text
+    assert "Only one soundtrack" in text and "unique" in text and "describe what it shows" in text

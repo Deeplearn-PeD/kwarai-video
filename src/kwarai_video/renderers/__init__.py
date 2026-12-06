@@ -43,8 +43,12 @@ class Renderer(Protocol):
         """(available, human-readable detail)."""
         ...
 
-    async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path) -> Path:
-        """Render every frame into run_dir/frames and return that directory. Raise RenderError on failure."""
+    async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path,
+                            assets: dict[str, Path] | None = None) -> Path:
+        """Render every frame into run_dir/frames and return that directory. Raise RenderError on failure.
+
+        `assets` maps asset names to files the scene code may load (models, textures, HDRIs, fonts).
+        """
         ...
 
 
@@ -92,3 +96,16 @@ async def finalize(frames_dir: Path, settings: RenderSettings, run_dir: Path, ke
     if not keep_frames:
         shutil.rmtree(frames_dir, ignore_errors=True)
     return RenderOutput(video_file="video.mp4", last_frame_file="last_frame.jpg", log_file=LOG_FILE)
+
+
+async def add_soundtrack(run_dir: Path, audio: Path, settings: RenderSettings) -> None:
+    """Mux an audio file onto run_dir/video.mp4, trimmed (or padded with silence) to the video's length."""
+    video = run_dir / "video.mp4"
+    tmp = run_dir / "video.audio.mp4"
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(video), "-i", str(audio), "-map", "0:v:0", "-map", "1:a:0",
+           "-c:v", "copy", "-af", f"apad,atrim=0:{settings.frame_count / settings.fps:.3f}", "-c:a", "aac",
+           "-b:a", "192k", "-movflags", "+faststart", str(tmp)]
+    code = await run_logged(cmd, run_dir / LOG_FILE, timeout=600)
+    if code != 0:
+        raise RenderError(f"ffmpeg failed to add the soundtrack (exit {code})", tail(run_dir / LOG_FILE))
+    tmp.replace(video)

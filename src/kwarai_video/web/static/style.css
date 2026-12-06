@@ -52,3 +52,9 @@ iframe.live { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 6px; ba
 .codegen { margin-top: 1rem; }
 .eng-blender { background: #e87d0d; color: #fff; } .eng-threejs { background: #333; color: #fff; }
 .st-generating, .st-rendering, .st-repairing { background: #d99a1e; color: #fff; }
+.asset-form { margin: 0; display: flex; flex-direction: column; gap: .35rem; }
+.asset-form input:not([type=checkbox]), .asset-form select { margin: 0 !important; padding: .3rem .5rem;
+  font-size: .85em; height: 2.1rem; }
+.asset-form small { display: block; line-height: 1.3; margin-top: .25rem; }
+.grid.asset-fields { grid-template-columns: 1fr 1fr; gap: .4rem; margin: 0; }
+.asset-item .media-thumb .placeholder { flex-direction: column; font-size: .75em; }

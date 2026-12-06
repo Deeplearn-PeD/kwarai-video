@@ -55,6 +55,35 @@ Pick the engine in the shot editor, or set **Engine for new shots** in the proje
 Render settings (resolution, aspect ratio, duration up to 120 s, fps, seed, and the Blender engine and samples)
 have project defaults and per-shot overrides, like the Seedance parameters.
 
+### Scene assets: models, textures, HDRIs, fonts, reference images, soundtracks
+
+Code-driven shots have a **Scene assets** panel. Upload files there, or attach a file already in the project's
+`assets/` (e.g. a character shared by several shots). Each asset has a **name** used by the code, a **role**, and a
+**note** telling the LLM what it is and how to use it ("the hero robot, faces +Z, walk cycle in clip Walk").
+
+| Role | Files | What happens |
+|---|---|---|
+| 3D model | `.glb` `.gltf` `.obj` `.fbx` `.stl` `.ply` | Loaded by the scene code |
+| Texture | `.png` `.jpg` `.webp` | Loaded by the scene code (materials, decals, backgrounds) |
+| HDRI | `.hdr` `.exr` | Loaded by the scene code as environment lighting |
+| Font | `.ttf` `.otf` | Loaded by the scene code for 3D text |
+| Reference image | `.png` `.jpg` `.webp` | Shown to the LLM (style, layout, a sketch), never loaded into the scene |
+| Soundtrack | `.wav` `.mp3` `.ogg` `.flac` `.m4a` `.aac` | Muxed onto the rendered take, trimmed to its length |
+
+On upload each file is measured, and the LLM gets those facts with your note: image size, audio length, and for
+models the mesh count, world-space size and centre, glTF animation names, and whether it is rigged. Images
+default to textures; choose **Reference image** to show one to the LLM instead.
+
+The code reaches the files by name: `KW["assets"]["robot"]` is a file path in Blender, and `assets.robot` is a
+URL in Three.js (in both the live preview and the final render). After adding or changing assets, regenerate or
+revise the code so it uses them. Prefer `.glb` over `.gltf`: a `.gltf` that references external `.bin` or texture
+files only works if those files are uploaded too, with their original names.
+
+**Reference images and vision:** reference images are sent to the LLM as pictures only when `LLM_VISION` allows
+it. The default `auto` sends them to Claude models only, because MiniMax image input through the Anthropic API
+is unconfirmed. Set `LLM_VISION=true` to try it with MiniMax. Otherwise the LLM only gets each reference image's
+name, size and note, so describe the image in the note.
+
 ### The LLM
 
 The LLM is reached through the Anthropic Messages API format, so any compatible endpoint works. The default is
@@ -76,11 +105,11 @@ The system prompts in `src/kwarai_video/codegen.py` define what the generated co
 `src/kwarai_video/renderers/` provide the other side.
 
 - **Blender:** the script runs once in an empty scene (no objects, camera, lights or world), with `bpy` and a `KW`
-  dict (`width`, `height`, `fps`, `frame_start`, `frame_end`, `duration`, `seed`, `engine`). It builds the scene,
+  dict (`width`, `height`, `fps`, `frame_start`, `frame_end`, `duration`, `seed`, `engine`, `assets`). It builds the scene,
   sets `scene.camera` and animates with keyframes. The harness owns resolution, frame range and output, and renders
   PNG frames.
 - **Three.js:** the module default-exports `createScene({ THREE, renderer, width, height, fps, duration, seed,
-  random })` returning `{ scene, camera, update(t, dt, frame) }`. All animation must come from `t`, so the
+  random, assets })` returning `{ scene, camera, update(t, dt, frame) }`. All animation must come from `t`, so the
   offline render calls `update` for each frame time and never drops frames. Add-ons can be imported from
   `three/addons/...`.
 
@@ -102,6 +131,7 @@ Projects live in `KWARAI_WORKSPACE` (default `~/kwarai-projects`) as plain folde
 my-film/
   project.yaml                 # the spec: script, defaults, shots, media, selected takes
   assets/                      # imported seed files
+  assets/                      # also scene assets: models, textures, HDRIs, fonts, references, soundtracks
   scenes/<shot>.py | .js       # LLM-written (and hand-edited) code for Blender / Three.js shots
   renders/<shot>/<run>/        # task.json, video.mp4, last_frame.jpg (+ scene code and render.log for 3D takes)
   exports/final.mp4
@@ -147,6 +177,9 @@ A code-driven shot looks like this in `project.yaml`:
   prompt: A small moon orbits a glowing planet; the camera slowly pushes in
   render: {duration: 8, fps: 30}
   auto_repair: true
+  assets:
+  - {id: 9a8b7c6d, role: model, file: robot.glb, name: robot, note: hero robot, faces +Z,
+     info: 'glTF, 1 mesh(es), 2 material(s); size (0.8, 1.9, 0.6), center (0, 0.95, 0), Y-up'}
 ```
 
 In-flight Seedance tasks are recorded in `task.json`. If the app restarts, it resumes polling them. Local renders

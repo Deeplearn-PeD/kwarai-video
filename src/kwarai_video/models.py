@@ -206,6 +206,43 @@ class MediaRef(BaseModel):
         return self.label or self.value
 
 
+class AssetRole(StrEnum):
+    """How a file is used by a code-driven (Blender / Three.js) shot."""
+
+    MODEL = "model"  # 3D model loaded into the scene
+    TEXTURE = "texture"  # image used in materials, decals, backgrounds
+    HDRI = "hdri"  # environment map for lighting and reflections
+    FONT = "font"  # font for 3D text
+    REFERENCE = "reference"  # image shown to the LLM only, not loaded into the scene
+    SOUNDTRACK = "soundtrack"  # audio muxed onto the rendered video
+
+    @property
+    def in_scene(self) -> bool:
+        """Whether the generated code loads this file (as opposed to the LLM or ffmpeg using it)."""
+        return self in (AssetRole.MODEL, AssetRole.TEXTURE, AssetRole.HDRI, AssetRole.FONT)
+
+
+ASSET_ROLE_LABELS = {
+    AssetRole.MODEL: "3D model",
+    AssetRole.TEXTURE: "Texture",
+    AssetRole.HDRI: "HDRI environment",
+    AssetRole.FONT: "Font",
+    AssetRole.REFERENCE: "Reference image (for the LLM)",
+    AssetRole.SOUNDTRACK: "Soundtrack",
+}
+
+
+class SceneAsset(BaseModel):
+    """A project file attached to a code-driven shot."""
+
+    id: str = Field(default_factory=new_id)
+    role: AssetRole
+    file: str  # filename in the project's assets/ directory
+    name: str  # identifier the generated code uses to look the asset up
+    note: str = ""  # what it is / how to use it, passed to the LLM
+    info: str = ""  # facts measured on upload (size, bounds, duration...), passed to the LLM
+
+
 class ShotMode(StrEnum):
     TEXT = "text"  # text-to-video, no media
     FIRST_FRAME = "first_frame"  # image-to-video from a first frame
@@ -232,6 +269,7 @@ class Shot(BaseModel):
     params: ParamOverrides = Field(default_factory=ParamOverrides)
     continue_from_previous: bool = False
     render: RenderOverrides = Field(default_factory=RenderOverrides)  # code engines only
+    assets: list[SceneAsset] = Field(default_factory=list)  # code engines only
     auto_repair: bool = True  # code engines: send render errors back to the LLM for a fix
     selected_run: str | None = None
     notes: str = ""
@@ -300,6 +338,7 @@ class Run(BaseModel):
     last_frame_file: str | None = None
     code_file: str | None = None  # snapshot of the scene code that was rendered
     log_file: str | None = None  # renderer output
+    assets: dict[str, str] = Field(default_factory=dict)  # code engines: asset name -> file used
     attempts: int = 0  # LLM repair rounds used
     seed: int | None = None
     created_at: datetime = Field(default_factory=utcnow)

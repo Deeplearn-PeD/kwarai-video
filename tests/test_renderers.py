@@ -54,3 +54,62 @@ async def test_threejs_error_reports_exception(tmp_path):
     with pytest.raises(RenderError) as info:
         await ThreeJSRenderer().render_frames("export default () => { throw new Error('kaboom') }", TINY, tmp_path)
     assert "kaboom" in info.value.log
+
+
+ASSET_JS = """import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+export default async function createScene({ width, height, assets }) {
+  const scene = new THREE.Scene();
+  scene.background = await new THREE.TextureLoader().loadAsync(assets.wood);
+  const gltf = await new GLTFLoader().loadAsync(assets.robot);
+  gltf.scene.traverse((o) => { if (o.isMesh) o.material = new THREE.MeshBasicMaterial({ color: 0x00ff00, side: THREE.DoubleSide }); });
+  scene.add(gltf.scene);
+  const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 100);
+  camera.position.set(0.4, 0.8, 3); camera.lookAt(0.4, 0.8, 0);
+  return { scene, camera, update() {} };
+}"""
+
+ASSET_PY = """import bpy, math
+bpy.ops.import_scene.gltf(filepath=KW["assets"]["robot"])
+imported = list(bpy.context.selected_objects)
+img = bpy.data.images.load(KW["assets"]["wood"])
+print("IMPORTED", len(imported), "IMAGE", img.size[0])
+cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+cam.location = (0.4, -4, 0.8); cam.rotation_euler = (math.radians(90), 0, 0)
+bpy.context.scene.collection.objects.link(cam)
+bpy.context.scene.camera = cam
+"""
+
+
+def _assets(tmp_path):
+    from PIL import Image
+
+    from .fakes import make_glb
+
+    adir = tmp_path / "assets"
+    adir.mkdir()
+    Image.new("RGB", (64, 64), (255, 0, 0)).save(adir / "wood.png")
+    return {"robot": make_glb(adir / "robot.glb"), "wood": adir / "wood.png"}
+
+
+@needs_ffmpeg
+@needs_chromium
+async def test_threejs_loads_gltf_and_texture_assets(tmp_path):
+    from PIL import Image
+
+    run = tmp_path / "run"
+    run.mkdir()
+    frames = await ThreeJSRenderer().render_frames(ASSET_JS, TINY, run, _assets(tmp_path))
+    with Image.open(sorted(frames.glob("*.png"))[0]) as im:
+        colors = im.convert("RGB").getcolors(1 << 20)
+    green = sum(n for n, (r, g, b) in colors if g > 200 and r < 60)
+    red = sum(n for n, (r, g, b) in colors if r > 200 and g < 60)
+    assert green > 100 and red > 100, (green, red)
+
+
+@needs_blender
+async def test_blender_imports_gltf_and_loads_texture(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    await BlenderRenderer().render_frames(ASSET_PY, TINY, run, _assets(tmp_path))
+    assert "IMPORTED 1 IMAGE 64" in (run / "render.log").read_text()

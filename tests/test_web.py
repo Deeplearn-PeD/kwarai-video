@@ -122,3 +122,61 @@ def test_code_driven_shot_flow(tmp_path):
         dup = c.post(f"/p/cubes/shots/{sid}/duplicate").text
         new_sid = re.search(r"/p/cubes/shots/(\w{8})/code/generate", dup).group(1)
         assert "rotation.x" in c.get(f"/p/cubes/shots/{new_sid}/code/raw").text
+
+
+def test_scene_assets_flow(tmp_path):
+    from kwarai_video.models import Engine
+
+    from .fakes import GOOD_JS, FakeRenderer, make_codegen, make_glb, make_wav
+
+    gen, llm = make_codegen()
+    settings = Settings(_env_file=None, kwarai_workspace=tmp_path / "ws")
+    app = create_app(settings, SeedanceClient("", BASE), codegen=gen, renderers={Engine.THREEJS: FakeRenderer()})
+    glb = make_glb(tmp_path / "Hero Robot.glb", scale=2).read_bytes()
+    png = make_image(tmp_path / "sketch.png").read_bytes()
+    wav = make_wav(tmp_path / "beat.wav").read_bytes()
+    with TestClient(app) as c:
+        c.post("/projects", data={"name": "Robots"})
+        c.post("/p/robots/defaults", data={"default_engine": "threejs"})
+        page = c.post("/p/robots/shots").text
+        sid = re.search(r"/p/robots/shots/(\w{8})/code/generate", page).group(1)
+        base = f"/p/robots/shots/{sid}"
+        c.post(base, data={"title": "Wave", "prompt": "the robot waves", "engine": "threejs", "code": GOOD_JS})
+
+        r = c.post(f"{base}/assets/upload", files=[("files", ("Hero Robot.glb", glb, "model/gltf-binary")),
+                                                   ("files", ("beat.wav", wav, "audio/wav"))])
+        assert "Added hero_robot, beat" in r.text and "size (2, 4, 0)" in r.text
+        r = c.post(f"{base}/assets/upload", data={"role": "reference"},
+                   files=[("files", ("sketch.png", png, "image/png"))])
+        assert "Added sketch" in r.text
+        bad = c.post(f"{base}/assets/upload", data={"role": "model"}, files=[("files", ("x.png", png, "image/png"))])
+        assert "Unsupported for this role: x.png" in bad.text
+
+        from kwarai_video.store import Workspace
+
+        shot = Workspace(tmp_path / "ws").load("robots").shot(sid)
+        robot = next(a for a in shot.assets if a.name == "hero_robot")
+        r = c.post(f"{base}/assets/{robot.id}", data={"role": "model", "name": "robot!", "note": "faces +Z"})
+        assert "Saved robot" in r.text
+        clash = c.post(f"{base}/assets/{robot.id}", data={"role": "model", "name": "beat"})
+        assert "already named beat" in clash.text
+        wrong = c.post(f"{base}/assets/{robot.id}", data={"role": "texture", "name": "robot"})
+        assert "cannot be used as Texture" in wrong.text
+
+        preview = c.get(f"{base}/preview").text
+        assert "`robot` (hero-robot.glb" in preview and "faces +Z" in preview and "GLTFLoader" in preview
+        assert "describe what it shows" in preview  # MiniMax default: reference images are not sent
+
+        live = c.get(f"{base}/threejs/live").text
+        assert '"robot": "/files/robots/assets/hero-robot.glb"' in live and "beat.wav" not in live
+
+        # a second shot can reuse a project file
+        page = c.post("/p/robots/shots").text
+        sid2 = [s for s in re.findall(r"/p/robots/shots/(\w{8})/code/generate", page)][0]
+        assert "hero-robot.glb" in page
+        r = c.post(f"/p/robots/shots/{sid2}/assets/attach", data={"file": "hero-robot.glb"})
+        assert "Attached hero_robot" in r.text
+
+        sketch = next(a for a in Workspace(tmp_path / "ws").load("robots").shot(sid).assets if a.name == "sketch")
+        r = c.post(f"{base}/assets/{sketch.id}/delete")
+        assert "Asset removed" in r.text and "sketch.png ·" not in r.text

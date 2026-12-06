@@ -54,6 +54,65 @@
         <small class="muted">Save your edits first: the LLM's answer replaces the scene code.</small>
       </form>
     </article>
+
+    <section id="assets">
+      <h4>Scene assets</h4>
+      <p class="muted"><small>3D models, textures, HDRIs and fonts are loaded by the generated code, by name.
+        Reference images guide the LLM{% if not status.llm_vision %} (this LLM is not sent images, so describe them in the note){% endif %}.
+        A soundtrack is added to the rendered video. After changing assets, regenerate or revise the code.</small></p>
+      {% for a in shot.assets %}
+      {% set src = '/files/' ~ project.slug ~ '/assets/' ~ quote(a.file) %}
+      <div class="media-item asset-item">
+        <div class="media-thumb">
+          {% if a.role in [AssetRole.TEXTURE, AssetRole.REFERENCE] %}<img src="{{ src }}" alt="">
+          {% elif a.role == AssetRole.SOUNDTRACK %}<audio src="{{ src }}" controls preload="none"></audio>
+          {% else %}<div class="placeholder">{{ ASSET_ROLE_LABELS[a.role] }}<br><small>{{ a.file.rsplit('.', 1)[-1] }}</small></div>{% endif %}
+        </div>
+        <form method="post" action="{{ base }}/assets/{{ a.id }}" class="asset-form">
+          <div class="grid asset-fields">
+            <input name="name" value="{{ a.name }}" aria-label="Name used in code" title="Name used in code" required>
+            <select name="role" aria-label="Role">
+              {% for r in AssetRole %}{% if asset_fits(r, a.file) %}
+                <option value="{{ r.value }}" {{ 'selected' if a.role == r }}>{{ ASSET_ROLE_LABELS[r] }}</option>
+              {% endif %}{% endfor %}
+            </select>
+          </div>
+          <input name="note" value="{{ a.note }}" placeholder="What it is and how to use it, e.g. “the hero robot, faces the camera, walk cycle in clip Walk”">
+          <small class="muted">{{ a.file }}{% if a.info %} · {{ a.info }}{% endif %}</small>
+          <button class="outline small">Save</button>
+        </form>
+        <div class="actions">
+          <form method="post" action="{{ base }}/assets/{{ a.id }}/delete"><button class="outline secondary small" title="Remove from shot">✕</button></form>
+        </div>
+      </div>
+      {% endfor %}
+      <div class="grid two">
+        <article>
+          <form method="post" action="{{ base }}/assets/upload" enctype="multipart/form-data">
+            <label>Upload assets <small class="muted">(glb/gltf/obj/fbx/stl/ply, png/jpg/webp, hdr/exr, ttf/otf, wav/mp3…)</small>
+              <input type="file" name="files" multiple accept="{{ ASSET_ACCEPT }}">
+            </label>
+            <label>As
+              <select name="role">
+                <option value="">Auto (by file type; images become textures)</option>
+                {% for r in AssetRole %}<option value="{{ r.value }}">{{ ASSET_ROLE_LABELS[r] }}</option>{% endfor %}
+              </select>
+            </label>
+            <button type="submit" class="secondary">Upload</button>
+          </form>
+        </article>
+        {% if project_files %}
+        <article>
+          <form method="post" action="{{ base }}/assets/attach">
+            <label>Attach a project file <small class="muted">(already in assets/, e.g. used by another shot)</small>
+              <select name="file">{% for f in project_files %}<option>{{ f }}</option>{% endfor %}</select>
+            </label>
+            <button type="submit" class="secondary">Attach</button>
+          </form>
+        </article>
+        {% endif %}
+      </div>
+    </section>
     {% else %}
       <label>Prompt <small class="muted">(sent to Seedance; refer to media as “Image 1”, “Video 1”, “Audio 1” in the order listed below)</small>
         <textarea name="prompt" rows="6" placeholder="Describe the subject, action, camera movement, lighting and style…">{{ shot.prompt }}</textarea>
