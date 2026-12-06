@@ -12,7 +12,7 @@ from typing import BinaryIO, Iterator
 
 import yaml
 
-from .models import Project, Run
+from .models import Engine, Project, Run, Shot
 
 PROJECT_FILE = "project.yaml"
 
@@ -75,7 +75,7 @@ class Workspace:
         while (self.root / slug).exists():
             slug, n = f"{base}-{n}", n + 1
         project = Project(name=name, slug=slug, description=description)
-        for sub in ("assets", "renders", "exports"):
+        for sub in ("assets", "renders", "exports", "scenes"):
             (self.root / slug / sub).mkdir(parents=True, exist_ok=True)
         self.save(project)
         return project
@@ -115,6 +115,34 @@ class Workspace:
         if path.parent != self.assets_dir(slug).resolve():
             raise ValueError(f"invalid asset name: {name!r}")
         return path
+
+    # ----- scene code (code-driven engines) ---------------------------------------------
+    def scenes_dir(self, slug: str) -> Path:
+        return self.project_dir(slug) / "scenes"
+
+    def scene_path(self, slug: str, shot: Shot, engine: Engine | None = None) -> Path:
+        engine = engine or shot.engine
+        if not engine.is_code:
+            raise ValueError(f"engine {engine} has no scene code")
+        return self.scenes_dir(slug) / f"{shot.id}{engine.code_ext}"
+
+    def read_scene(self, slug: str, shot: Shot, engine: Engine | None = None) -> str:
+        path = self.scene_path(slug, shot, engine)
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+    def write_scene(self, slug: str, shot: Shot, code: str, engine: Engine | None = None) -> Path:
+        path = self.scene_path(slug, shot, engine)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(path, code.rstrip() + "\n" if code.strip() else "")
+        return path
+
+    def delete_scenes(self, slug: str, shot_id: str) -> None:
+        for path in self.scenes_dir(slug).glob(f"{shot_id}.*"):
+            path.unlink(missing_ok=True)
+
+    def copy_scenes(self, slug: str, src_id: str, dst_id: str) -> None:
+        for path in self.scenes_dir(slug).glob(f"{src_id}.*"):
+            shutil.copyfile(path, path.with_name(dst_id + path.suffix))
 
     # ----- runs --------------------------------------------------------------------------
     def save_run(self, slug: str, run: Run) -> None:

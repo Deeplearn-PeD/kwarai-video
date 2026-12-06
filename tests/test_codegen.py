@@ -1,0 +1,129 @@
+import json
+
+import anthropic
+import httpx2
+import pytest
+
+from kwarai_video.codegen import (
+    AnthropicCompatibleLLM, CodegenError, brief, extract_code, system_prompt,
+)
+from kwarai_video.models import Engine, Project, RenderSettings, Shot
+
+from .fakes import GOOD_JS, GOOD_PY, fenced, make_codegen
+
+
+def test_extract_prefers_engine_language_and_largest_block():
+    reply = ("Plan first.\n```bash\nnpm i three\n```\n```javascript\nconst a = 1;\n```\n"
+             f"```js\n{GOOD_JS}\n```")
+    result = extract_code(reply, Engine.THREEJS)
+    assert result.code == GOOD_JS.strip()
+    assert result.explanation == "Plan first."
+
+
+def test_extract_strips_inline_reasoning_and_validates():
+    reply = "<think>```python\nnope\n```</think>" + fenced(GOOD_PY, "python")
+    assert extract_code(reply, Engine.BLENDER).code == GOOD_PY.strip()
+    with pytest.raises(CodegenError, match="export default"):
+        extract_code(fenced("const x = 1;"), Engine.THREEJS)
+    with pytest.raises(CodegenError, match="bpy"):
+        extract_code(fenced("print('hi')", "python"), Engine.BLENDER)
+
+
+def test_system_prompts_describe_contracts():
+    assert "KW" in system_prompt(Engine.BLENDER) and "EMPTY" in system_prompt(Engine.BLENDER)
+    js = system_prompt(Engine.THREEJS, threejs_version="0.170.0")
+    assert "r170" in js and "update(t, dt, frame)" in js
+    with pytest.raises(ValueError):
+        system_prompt(Engine.SEEDANCE)
+
+
+def test_brief_includes_style_script_and_output():
+    project = Project(name="Orbit", style="pastel low-poly")
+    shot = Shot(title="Moon", engine=Engine.BLENDER, prompt="A moon orbits a planet", script_text="Night falls.")
+    text = brief(project, shot, RenderSettings(duration=2, fps=25, resolution="480p"))
+    assert "pastel low-poly" in text and "Night falls." in text and "A moon orbits" in text
+    assert "854x480 px, 25 fps, 2 s (50 frames)" in text and "eevee" in text
+
+
+async def test_generator_generate_and_repair_messages():
+    gen, llm = make_codegen(fenced(GOOD_JS), fenced(GOOD_JS.replace("rotation.y", "rotation.x")))
+    project, shot = Project(name="P"), Shot(engine=Engine.THREEJS, prompt="spinning cube")
+    first = await gen.generate(project, shot, RenderSettings())
+    fixed = await gen.repair(project, shot, RenderSettings(), first.code, "TypeError: boom")
+    assert "rotation.x" in fixed.code
+    system, messages = llm.calls[1]
+    assert "Three.js" in system
+    assert "TypeError: boom" in messages[0]["content"] and "rotation.y" in messages[0]["content"]
+
+
+def _sse(text: str) -> bytes:
+    events = [
+        ("message_start", {"type": "message_start", "message": {
+            "id": "msg_1", "type": "message", "role": "assistant", "model": "m", "content": [],
+            "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 5, "output_tokens": 0}}}),
+        ("content_block_start", {"type": "content_block_start", "index": 0,
+                                 "content_block": {"type": "text", "text": ""}}),
+        ("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                 "delta": {"type": "text_delta", "text": text}}),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                           "usage": {"output_tokens": 9}}),
+        ("message_stop", {"type": "message_stop"}),
+    ]
+    return "".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in events).encode()
+
+
+def _llm_with(handler, **kwargs) -> AnthropicCompatibleLLM:
+    http = anthropic.DefaultAsyncHttpxClient(transport=httpx2.MockTransport(handler))
+    return AnthropicCompatibleLLM(http_client=http, **kwargs)
+
+
+async def test_minimax_request_shape():
+    seen = {}
+
+    def handler(request: httpx2.Request):
+        seen["url"] = str(request.url)
+        seen["body"] = json.loads(request.content)
+        seen["headers"] = dict(request.headers)
+        return httpx2.Response(200, content=_sse("hello"), headers={"content-type": "text/event-stream"})
+
+    llm = _llm_with(handler, api_key="mm-key", base_url="https://api.minimax.io/anthropic", model="MiniMax-M4")
+    assert await llm.complete("sys", [{"role": "user", "content": "hi"}]) == "hello"
+    assert seen["url"].startswith("https://api.minimax.io/anthropic/v1/messages")
+    auth = seen["headers"].get("x-api-key") or seen["headers"].get("authorization", "").removeprefix("Bearer ")
+    assert auth == "mm-key"
+    body = seen["body"]
+    assert body["model"] == "MiniMax-M4" and body["system"] == "sys" and body["stream"] is True
+    assert "thinking" not in body and "output_config" not in body and "fallbacks" not in body
+    await llm.aclose()
+
+
+async def test_claude_request_adds_thinking_and_fallback():
+    seen = {}
+
+    def handler(request: httpx2.Request):
+        seen["body"] = json.loads(request.content)
+        seen["beta"] = request.headers.get("anthropic-beta", "")
+        return httpx2.Response(200, content=_sse("ok"), headers={"content-type": "text/event-stream"})
+
+    llm = _llm_with(handler, api_key="k", base_url="", model="claude-opus-5-5", effort="xhigh")
+    assert await llm.complete("sys", [{"role": "user", "content": "hi"}]) == "ok"
+    assert seen["body"]["thinking"] == {"type": "adaptive"}
+    assert seen["body"]["output_config"] == {"effort": "xhigh"}
+    assert seen["body"]["fallbacks"] == "default" and "server-side-fallback" in seen["beta"]
+
+
+async def test_http_errors_become_codegen_errors():
+    def handler(request):
+        return httpx2.Response(401, json={"type": "error", "error": {"type": "authentication_error",
+                                                                     "message": "bad key"}})
+
+    llm = _llm_with(handler, api_key="bad", base_url="https://api.minimax.io/anthropic", model="MiniMax-M4")
+    llm.max_retries = 0
+    with pytest.raises(CodegenError, match="401"):
+        await llm.complete("sys", [{"role": "user", "content": "hi"}])
+
+
+def test_ready_requires_key_for_custom_endpoint():
+    assert not AnthropicCompatibleLLM("", "https://api.minimax.io/anthropic", "MiniMax-M4").ready
+    assert AnthropicCompatibleLLM("k", "https://api.minimax.io/anthropic", "MiniMax-M4").ready

@@ -1,8 +1,16 @@
 # kwarai-video
 
-A local web studio for planning and rendering AI-generated videos with **Seedance 2.0** on **BytePlus ModelArk**.
+A local web studio for planning and rendering videos shot by shot. Each shot is produced by one of three engines:
 
-A **project** holds a script that is broken into **shots**. Each shot has:
+- **Seedance 2.0** on **BytePlus ModelArk**: generative video from a prompt and seed media.
+- **Blender**: an LLM writes a Blender Python (`bpy`) script for the shot, which is rendered locally in background mode.
+- **Three.js**: an LLM writes a Three.js module for the shot, previewed live in the browser and rendered frame by frame in headless Chromium.
+
+Engines can be mixed in one project. Every take ends up as an `mp4` plus its last frame, so stitching and
+"continue from previous shot" work the same for all of them. For example, a Seedance shot can start from the
+last frame of a Blender animation.
+
+A **project** holds a script that is broken into **shots**. A Seedance shot has:
 
 - a **prompt** (sent to the model) and a script excerpt (for your reference)
 - a **generation mode**: text only, first frame, first + last frame, or references (up to 9 images, 3 videos and 3 audio clips)
@@ -15,12 +23,68 @@ Each generation is a **take**. Takes are downloaded locally (ModelArk URLs expir
 ## Setup
 
 ```bash
-uv sync                 # add --extra s3 to enable the video uploader
-cp .env.example .env    # then set ARK_API_KEY
+uv sync                 # add --extra s3 for the video uploader, --extra threejs for Three.js shots
+cp .env.example .env    # then set ARK_API_KEY (Seedance) and/or LLM_API_KEY (code-driven 3D)
 uv run kwarai-video     # http://127.0.0.1:8000
 ```
 
-`ffmpeg`/`ffprobe` must be on the PATH for media checks and stitching.
+`ffmpeg`/`ffprobe` must be on the PATH for media checks, stitching and encoding rendered frames. For code-driven
+shots you also need:
+
+- **Blender shots:** Blender 4.2 or newer on the PATH (or set `BLENDER_BIN`).
+- **Three.js shots:** `uv sync --extra threejs && uv run playwright install chromium`. Three.js is loaded from a
+  CDN (`THREEJS_CDN`, `THREEJS_VERSION`), so rendering needs network access to it.
+
+The status bar at the top of every page shows what is configured.
+
+## Code-driven 3D shots (Blender and Three.js)
+
+Pick the engine in the shot editor, or set **Engine for new shots** in the project defaults. Then:
+
+1. **Describe the shot** in the prompt: objects, motion, camera move, lighting, materials. The project's
+   **visual style** notes and the shot's script excerpt are sent along, to keep shots consistent.
+2. **Generate with LLM** writes the scene code into `scenes/<shot>.py` (Blender) or `scenes/<shot>.js` (Three.js).
+   The code is shown in an editor; change it by hand, or type feedback ("slower camera, add fog") and click
+   **Revise code**.
+3. Three.js shots get a **live preview** that runs the saved code in your browser.
+4. **Render** produces a take. If the shot has no code yet, the LLM writes it first. If rendering fails and
+   **Auto-repair** is on, the error output goes back to the LLM and the fixed code is rendered, up to
+   `MAX_REPAIRS` times. The fix is saved to the scene file. Each take keeps the exact code it rendered and the
+   render log.
+
+Render settings (resolution, aspect ratio, duration up to 120 s, fps, seed, and the Blender engine and samples)
+have project defaults and per-shot overrides, like the Seedance parameters.
+
+### The LLM
+
+The LLM is reached through the Anthropic Messages API format, so any compatible endpoint works. The default is
+**MiniMax M4**:
+
+```bash
+LLM_API_KEY=...                                  # or MINIMAX_API_KEY
+LLM_BASE_URL=https://api.minimax.io/anthropic    # default
+LLM_MODEL=MiniMax-M4                             # default
+```
+
+To use Claude, leave `LLM_BASE_URL` empty and set `LLM_MODEL=claude-opus-5-5`. The key can be `LLM_API_KEY`,
+`ANTHROPIC_API_KEY` or an `ant auth login` profile. For Claude models the app also turns on adaptive thinking,
+`LLM_EFFORT`, and server-side refusal fallback.
+
+### The code contracts
+
+The system prompts in `src/kwarai_video/codegen.py` define what the generated code must do; the harnesses in
+`src/kwarai_video/renderers/` provide the other side.
+
+- **Blender:** the script runs once in an empty scene (no objects, camera, lights or world), with `bpy` and a `KW`
+  dict (`width`, `height`, `fps`, `frame_start`, `frame_end`, `duration`, `seed`, `engine`). It builds the scene,
+  sets `scene.camera` and animates with keyframes. The harness owns resolution, frame range and output, and renders
+  PNG frames.
+- **Three.js:** the module default-exports `createScene({ THREE, renderer, width, height, fps, duration, seed,
+  random })` returning `{ scene, camera, update(t, dt, frame) }`. All animation must come from `t`, so the
+  offline render calls `update` for each frame time and never drops frames. Add-ons can be imported from
+  `three/addons/...`.
+
+## Things to know about Seedance 2.0
 
 ## Things to know about Seedance 2.0
 
@@ -38,7 +102,8 @@ Projects live in `KWARAI_WORKSPACE` (default `~/kwarai-projects`) as plain folde
 my-film/
   project.yaml                 # the spec: script, defaults, shots, media, selected takes
   assets/                      # imported seed files
-  renders/<shot>/<run>/        # task.json, video.mp4, last_frame.jpg
+  scenes/<shot>.py | .js       # LLM-written (and hand-edited) code for Blender / Three.js shots
+  renders/<shot>/<run>/        # task.json, video.mp4, last_frame.jpg (+ scene code and render.log for 3D takes)
   exports/final.mp4
 ```
 
@@ -73,7 +138,19 @@ shots:
   continue_from_previous: false
 ```
 
-In-flight tasks are recorded in `task.json`. If the app restarts, it resumes polling them.
+A code-driven shot looks like this in `project.yaml`:
+
+```yaml
+- id: e5f6a7b8
+  title: Orbit
+  engine: threejs            # seedance | blender | threejs
+  prompt: A small moon orbits a glowing planet; the camera slowly pushes in
+  render: {duration: 8, fps: 30}
+  auto_repair: true
+```
+
+In-flight Seedance tasks are recorded in `task.json`. If the app restarts, it resumes polling them. Local renders
+interrupted by a restart are marked failed and need to be re-run.
 
 ## Development
 
@@ -81,4 +158,6 @@ In-flight tasks are recorded in `task.json`. If the app restarts, it resumes pol
 uv run pytest
 ```
 
-Tests mock the ModelArk API with `respx`. No API calls or credits are used.
+Tests mock the ModelArk API with `respx` and use a fake LLM and renderer, so no API calls or credits are used.
+`tests/test_renderers.py` also renders real scenes with Blender and headless Chromium when they are installed,
+and skips those tests otherwise.

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_params.html" import params_fields %}
+{% from "_render.html" import render_fields %}
 {% block title %}{{ shot.title }} · {{ project.name }}{% endblock %}
 {% block crumbs %}
 <small><a href="/">Projects</a> › <a href="/p/{{ project.slug }}">{{ project.name }}</a> › Shot {{ idx + 1 }}</small>
@@ -13,10 +14,47 @@
 <div class="grid shot-layout">
   <section>
     <form method="post" action="{{ base }}" id="shot-form">
-      <label>Title <input name="title" value="{{ shot.title }}"></label>
+      <div class="grid two">
+        <label>Title <input name="title" value="{{ shot.title }}"></label>
+        <label>Engine
+          <select name="engine" onchange="if (confirm('Save the shot and switch engine?')) this.form.submit()">
+            {% for e in Engine %}<option value="{{ e.value }}" {{ 'selected' if shot.engine == e }}>{{ ENGINE_LABELS[e] }}</option>{% endfor %}
+          </select>
+        </label>
+      </div>
       <label>Script excerpt <small class="muted">(narrative / screenplay text for this shot; not sent to the model)</small>
         <textarea name="script_text" rows="4">{{ shot.script_text }}</textarea>
       </label>
+      {% if shot.engine.is_code %}
+      <label>Prompt <small class="muted">(sent to the LLM, which writes {{ 'a Blender Python script' if shot.engine == Engine.BLENDER else 'a Three.js module' }} for this shot)</small>
+        <textarea name="prompt" rows="6" placeholder="Describe the objects, their motion, the camera move, lighting, materials and mood…">{{ shot.prompt }}</textarea>
+      </label>
+      <details {{ 'open' if not effective_render }}>
+        <summary>Render settings <small class="muted">(override project defaults)</small></summary>
+        {{ render_fields(shot.render, inherit=True, effective=effective_render, engine=shot.engine) }}
+      </details>
+      <input type="hidden" name="auto_repair_present" value="1">
+      <label class="check"><input type="checkbox" role="switch" name="auto_repair" {{ 'checked' if shot.auto_repair }}>
+        <span>Auto-repair <small class="muted">(if a render fails, send the error to the LLM and retry with its fix)</small></span></label>
+      <section id="code">
+        <label>Scene code <small class="muted">({{ 'scenes/' ~ shot.id ~ shot.engine.code_ext }}; edit freely, then save)</small>
+          <textarea name="code" rows="22" class="code" spellcheck="false" placeholder="No code yet. Use “Generate with LLM” below, or write it yourself.">{{ code }}</textarea>
+        </label>
+      </section>
+      <label>Notes <textarea name="notes" rows="2">{{ shot.notes }}</textarea></label>
+      <button type="submit">Save shot</button>
+    </form>
+
+    <article class="codegen">
+      <form method="post" action="{{ base }}/code/generate" onsubmit="this.querySelector('button').setAttribute('aria-busy','true')">
+        <label>Ask the LLM <small class="muted">({{ status.llm_model }}; leave empty to write the code from scratch from the prompt, or describe changes to the current code)</small>
+          <textarea name="feedback" rows="2" placeholder="e.g. make the camera orbit slower, add fog, use warmer light…"></textarea>
+        </label>
+        <button type="submit" class="secondary" {{ 'disabled' if not status.llm }}>{{ 'Revise code' if code.strip() else 'Generate with LLM' }}</button>
+        <small class="muted">Save your edits first: the LLM's answer replaces the scene code.</small>
+      </form>
+    </article>
+    {% else %}
       <label>Prompt <small class="muted">(sent to Seedance; refer to media as “Image 1”, “Video 1”, “Audio 1” in the order listed below)</small>
         <textarea name="prompt" rows="6" placeholder="Describe the subject, action, camera movement, lighting and style…">{{ shot.prompt }}</textarea>
       </label>
@@ -98,9 +136,18 @@
       <p class="muted"><small>Seedance 2.0 rejects reference images/videos containing real human faces unless they are authorised ModelArk assets (<code>asset://…</code>).
         Local videos need the S3 uploader so ModelArk can fetch them.</small></p>
     </section>
+    {% endif %}
   </section>
 
   <aside>
+    {% if shot.engine == Engine.THREEJS and code.strip() %}
+    <article>
+      <header class="row spread"><strong>Live preview</strong>
+        <button class="outline small" onclick="document.getElementById('live').src = document.getElementById('live').src">Reload</button></header>
+      <iframe id="live" class="live" src="{{ base }}/threejs/live" title="Three.js live preview"></iframe>
+      <small class="muted">Runs the saved code in your browser in real time. The final render is frame-exact.</small>
+    </article>
+    {% endif %}
     <article>
       <header class="row spread"><strong>Check &amp; request preview</strong>
         <button class="outline small" hx-get="{{ base }}/preview" hx-target="#preview">Refresh</button></header>
@@ -108,7 +155,11 @@
     </article>
     <article>
       <header class="row spread"><strong>Takes</strong>
+        {% if shot.engine.is_code %}
+        <button hx-post="{{ base }}/generate" hx-target="#runs" hx-confirm="Render this shot with {{ shot.engine.value }}? Save your edits first.{{ ' The LLM will write the code first.' if not code.strip() }}">Render</button>
+        {% else %}
         <button hx-post="{{ base }}/generate" hx-target="#runs" hx-confirm="Send this shot to Seedance? Save your edits first. This uses API credits.">Generate</button>
+        {% endif %}
       </header>
       <div id="runs" hx-get="{{ base }}/runs" hx-trigger="load">Loading…</div>
     </article>

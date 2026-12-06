@@ -8,7 +8,7 @@
 {% if payload_error %}<p class="bad-text">{{ payload_error }}</p>{% endif %}
 {% if payload %}
 <details>
-  <summary><small>Request body</small></summary>
+  <summary><small>{{ payload_label or 'Request body' }}</small></summary>
   <pre><code>{{ payload }}</code></pre>
 </details>
 {% endif %}

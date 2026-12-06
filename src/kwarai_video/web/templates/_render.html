@@ -1,0 +1,44 @@
+{# Render settings for code-driven shots. `r` = RenderSettings (defaults) or RenderOverrides (inherit=True) #}
+{% macro render_fields(r, inherit=False, effective=None, engine=None) %}
+<div class="grid params">
+  <label>Resolution
+    <select name="render_resolution">
+      {% if inherit %}<option value="">Inherit{% if effective %} ({{ effective.resolution }}){% endif %}</option>{% endif %}
+      {% for v in RENDER_RESOLUTIONS %}<option {{ 'selected' if r.resolution == v }}>{{ v }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Aspect ratio
+    <select name="render_ratio">
+      {% if inherit %}<option value="">Inherit{% if effective %} ({{ effective.ratio }}){% endif %}</option>{% endif %}
+      {% for v in RENDER_RATIOS %}<option {{ 'selected' if r.ratio == v }}>{{ v }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Duration (s)
+    <input type="number" name="render_duration" min="0.5" max="120" step="0.5"
+           value="{{ r.duration if r.duration is not none else '' }}" placeholder="{{ effective.duration if effective else '' }}">
+  </label>
+  <label>FPS
+    <input type="number" name="render_fps" min="1" max="60" value="{{ r.fps if r.fps is not none else '' }}"
+           placeholder="{{ effective.fps if effective else '' }}">
+  </label>
+  <label>Seed
+    <input type="number" name="render_seed" min="0" value="{{ r.seed if r.seed is not none else '' }}"
+           placeholder="{{ effective.seed if effective else '0' }}" title="Passed to the generated code for reproducible randomness">
+  </label>
+</div>
+{% if engine is none or engine == Engine.BLENDER %}
+<div class="grid params">
+  <label>Blender engine
+    <select name="render_blender_engine">
+      {% if inherit %}<option value="">Inherit{% if effective %} ({{ effective.blender_engine.value }}){% endif %}</option>{% endif %}
+      {% for e in BlenderEngine %}<option value="{{ e.value }}" {{ 'selected' if r.blender_engine == e }}>{{ e.value }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Samples
+    <input type="number" name="render_samples" min="1" max="4096" value="{{ r.samples if r.samples is not none else '' }}"
+           placeholder="{{ effective.samples if effective else '' }}" title="Eevee / Cycles render samples">
+  </label>
+</div>
+{% endif %}
+{% if effective %}<small class="muted">Output: {{ effective.size[0] }}×{{ effective.size[1] }}, {{ effective.frame_count }} frames</small>{% endif %}
+{% endmacro %}

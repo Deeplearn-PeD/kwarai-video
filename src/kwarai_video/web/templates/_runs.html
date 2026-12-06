@@ -5,7 +5,9 @@
   <div class="run {{ 'selected' if take and take.id == r.id }}">
     <div class="row spread">
       <span><span class="badge st-{{ r.status.value }}">{{ r.status.value }}</span>
-        <small class="muted">{{ r.created_at.strftime('%Y-%m-%d %H:%M') }} · {{ r.params.resolution }} · {{ r.params.ratio }} · {{ r.params.duration }}s{% if r.seed is not none %} · seed {{ r.seed }}{% endif %}</small></span>
+        <small class="muted">{{ r.created_at.strftime('%Y-%m-%d %H:%M') }} ·
+          {% if r.render %}{{ r.engine.value }} · {{ r.render.size[0] }}×{{ r.render.size[1] }} · {{ r.render.fps }} fps · {{ r.render.duration }}s{% if r.attempts %} · {{ r.attempts }} repair(s){% endif %}
+          {% elif r.params %}{{ r.params.resolution }} · {{ r.params.ratio }} · {{ r.params.duration }}s{% endif %}{% if r.seed is not none %} · seed {{ r.seed }}{% endif %}</small></span>
       <span class="row">
         {% if r.status == RunStatus.SUCCEEDED %}
           {% if take and take.id == r.id %}<small class="badge st-succeeded">★ selected take</small>
@@ -21,7 +23,12 @@
     {% if r.video_file %}
       <video controls preload="metadata" src="/files/{{ project.slug }}/renders/{{ shot.id }}/{{ r.id }}/{{ r.video_file }}"></video>
     {% endif %}
-    {% if r.error %}<p class="bad-text"><small>{{ r.error }}</small></p>{% endif %}
+    {% if r.error %}{% if r.status.terminal %}<details class="bad-text" open><summary><small>{{ r.error.splitlines()[0] }}</small></summary><pre><code>{{ r.error }}</code></pre></details>
+      {% else %}<p class="muted"><small>{{ r.error }}</small></p>{% endif %}{% endif %}
+    {% if r.code_file or r.log_file %}<small>
+      {% if r.code_file %}<a href="/files/{{ project.slug }}/renders/{{ shot.id }}/{{ r.id }}/{{ r.code_file }}" target="_blank">code used</a>{% endif %}
+      {% if r.log_file %} · <a href="/files/{{ project.slug }}/renders/{{ shot.id }}/{{ r.id }}/{{ r.log_file }}" target="_blank">render log</a>{% endif %}
+    </small>{% endif %}
     {% if r.prompt != shot.prompt %}<details><summary><small>Prompt used</small></summary><small>{{ r.prompt }}</small></details>{% endif %}
     {% if r.request %}<details><summary><small>Request sent{% if r.task_id %} (task {{ r.task_id }}){% endif %}</small></summary><pre><code>{{ r.request | tojson(indent=2) }}</code></pre></details>{% endif %}
   </div>

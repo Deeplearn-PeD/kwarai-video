@@ -1,4 +1,9 @@
-"""Background job runner: submits shots to Seedance, polls tasks and downloads results."""
+"""Background job runner.
+
+Seedance shots are submitted to ModelArk, polled and downloaded. Code-driven shots (Blender / Three.js) get their
+scene code from the LLM when they have none, are rendered locally, and on a failed render the error is sent back
+to the LLM for a fix (up to `max_repairs` rounds).
+"""
 
 from __future__ import annotations
 
@@ -6,12 +11,14 @@ import asyncio
 import logging
 from pathlib import Path
 
-from .models import Project, Run, RunStatus, Shot, utcnow
+from .codegen import CodeGenerator, CodegenError
+from .models import Engine, Project, Run, RunStatus, Shot, utcnow
 from .payload import build_payload, redact
+from .renderers import Renderer, RenderError, finalize
 from .seedance import SeedanceClient, SeedanceError
 from .store import Workspace
 from .uploader import NullUploader, Uploader
-from .validation import has_errors, validate_shot
+from .validation import Issue, has_errors, validate_code_shot, validate_shot
 
 log = logging.getLogger(__name__)
 
@@ -33,13 +40,19 @@ class ValidationFailed(Exception):
 
 class JobManager:
     def __init__(self, workspace: Workspace, client: SeedanceClient, uploader: Uploader | None = None,
-                 max_concurrency: int = 3, poll_interval: float = 10.0, wait_interval: float = 5.0):
+                 max_concurrency: int = 3, poll_interval: float = 10.0, wait_interval: float = 5.0,
+                 codegen: CodeGenerator | None = None, renderers: dict[Engine, Renderer] | None = None,
+                 render_concurrency: int = 1, max_repairs: int = 2):
         self.ws = workspace
         self.client = client
         self.uploader = uploader or NullUploader()
         self.poll_interval = poll_interval
         self.wait_interval = wait_interval
+        self.codegen = codegen
+        self.renderers = renderers or {}
+        self.max_repairs = max_repairs
         self._sem = asyncio.Semaphore(max_concurrency)
+        self._render_sem = asyncio.Semaphore(render_concurrency)
         self._tasks: dict[str, asyncio.Task] = {}
 
     # ----- public API --------------------------------------------------------------------
@@ -59,14 +72,32 @@ class JobManager:
         await asyncio.gather(*self._tasks.values(), return_exceptions=True)
         self._tasks.clear()
 
+    @property
+    def llm_ready(self) -> bool:
+        return self.codegen is not None and self.codegen.ready
+
+    def renderer_status(self, engine: Engine) -> tuple[bool, str]:
+        renderer = self.renderers.get(engine)
+        return renderer.status() if renderer else (False, "no renderer configured")
+
+    def validate(self, project: Project, shot: Shot) -> list[Issue]:
+        if shot.engine.is_code:
+            return validate_code_shot(project, shot, self.ws.read_scene(project.slug, shot), self.llm_ready,
+                                      self.renderer_status(shot.engine))
+        return validate_shot(project, shot, self.ws.assets_dir(project.slug), self.uploader.available)
+
     def submit(self, slug: str, shot_id: str) -> Run:
         """Validate and enqueue a shot. Must be called from the running event loop."""
         project = self.ws.load(slug)
         shot = project.shot(shot_id)
-        issues = validate_shot(project, shot, self.ws.assets_dir(slug), self.uploader.available)
+        issues = self.validate(project, shot)
         if has_errors(issues):
             raise ValidationFailed(issues)
-        run = Run(shot_id=shot.id, params=shot.params.merged(project.default_params), prompt=shot.prompt)
+        if shot.engine.is_code:
+            run = Run(shot_id=shot.id, engine=shot.engine, render=shot.render.merged(project.default_render),
+                      prompt=shot.prompt)
+        else:
+            run = Run(shot_id=shot.id, params=shot.params.merged(project.default_params), prompt=shot.prompt)
         self.ws.save_run(slug, run)
         self._spawn(slug, run)
         return run
@@ -119,6 +150,18 @@ class JobManager:
         self._update(slug, run, status, error=error)
 
     async def _process(self, slug: str, run: Run, resume: bool) -> None:
+        if run.engine.is_code:
+            try:
+                await self._process_code(slug, run)
+            except asyncio.CancelledError:
+                raise
+            except RenderError as exc:
+                log.warning("run %s failed: %s", run.id, exc)
+                self._finish(slug, run, RunStatus.FAILED, f"{exc}\n\n{exc.log[-3000:]}".strip())
+            except (CodegenError, ValueError, RuntimeError, OSError) as exc:
+                log.warning("run %s failed: %s", run.id, exc)
+                self._finish(slug, run, RunStatus.FAILED, str(exc))
+            return
         frame = None
         try:
             if not resume:
@@ -205,6 +248,61 @@ class JobManager:
         if shot.selected_run is None:
             shot.selected_run = run.id
             self.ws.save(project)
+
+
+    # ----- code-driven engines ------------------------------------------------------------
+    async def _process_code(self, slug: str, run: Run) -> None:
+        assert run.render is not None
+        project = self.ws.load(slug)
+        shot = project.shot(run.shot_id)
+        renderer = self.renderers.get(run.engine)
+        if renderer is None:
+            raise RuntimeError(f"no renderer for engine {run.engine}")
+        run_dir = self.ws.run_dir(slug, run.shot_id, run.id)
+        code = self.ws.read_scene(slug, shot, run.engine)
+        if not code.strip():
+            if not self.llm_ready:
+                raise CodegenError("the shot has no scene code and the LLM is not configured")
+            self._update(slug, run, RunStatus.GENERATING)
+            result = await self.codegen.generate(project, shot, run.render)
+            code = result.code
+            self._save_code(slug, shot.id, code, run.engine)
+
+        while True:
+            code_file = "scene" + run.engine.code_ext
+            (run_dir / code_file).write_text(code, encoding="utf-8")
+            self._update(slug, run, RunStatus.QUEUED, code_file=code_file)
+            try:
+                async with self._render_sem:
+                    self._update(slug, run, RunStatus.RENDERING, log_file="render.log")
+                    frames = await renderer.render_frames(code, run.render, run_dir)
+                    output = await finalize(frames, run.render, run_dir)
+                break
+            except RenderError as exc:
+                project = self.ws.load(slug)
+                shot = project.shot(run.shot_id)
+                if not (shot.auto_repair and self.llm_ready and run.attempts < self.max_repairs):
+                    raise
+                self._update(slug, run, RunStatus.REPAIRING, attempts=run.attempts + 1,
+                             error=f"render failed, asking the LLM for a fix: {exc}")
+                with open(run_dir / "render.log", "a", encoding="utf-8") as fh:
+                    fh.write(f"\n===== repair round {run.attempts}: {exc} =====\n")
+                result = await self.codegen.repair(project, shot, run.render, code, exc.log)
+                code = result.code
+                self._save_code(slug, shot.id, code, run.engine)
+
+        self._update(slug, run, RunStatus.SUCCEEDED, video_file=output.video_file,
+                     last_frame_file=output.last_frame_file, log_file=output.log_file, error=None,
+                     seed=run.render.seed)
+        project = self.ws.load(slug)
+        shot = project.shot(run.shot_id)
+        if shot.selected_run is None:
+            shot.selected_run = run.id
+            self.ws.save(project)
+
+    def _save_code(self, slug: str, shot_id: str, code: str, engine: Engine) -> None:
+        shot = self.ws.load(slug).shot(shot_id)
+        self.ws.write_scene(slug, shot, code, engine)
 
 
 def _chosen_run(shot: Shot, runs: list[Run]) -> Run | None:

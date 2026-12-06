@@ -65,3 +65,60 @@ def test_project_and_shot_flow(tmp_path):
             body = ark.created[0]
             assert body["resolution"] == "480p" and body["duration"] == 4 and body["generate_audio"] is False
             assert body["content"][1]["role"] == "first_frame"
+
+
+def test_code_driven_shot_flow(tmp_path):
+    import time
+
+    from kwarai_video.models import Engine
+
+    from .fakes import GOOD_JS, FakeRenderer, fenced, make_codegen
+
+    gen, llm = make_codegen(fenced(GOOD_JS, note="A cube spins."), fenced(GOOD_JS.replace("rotation.y", "rotation.z")))
+    renderer = FakeRenderer()
+    settings = Settings(_env_file=None, ark_api_key="", kwarai_workspace=tmp_path / "ws", poll_interval=0.01)
+    app = create_app(settings, SeedanceClient("", BASE), codegen=gen, renderers={Engine.THREEJS: renderer})
+    with TestClient(app) as c:
+        c.post("/projects", data={"name": "Cubes"})
+        r = c.post("/p/cubes/defaults", data={"default_engine": "threejs", "style": "neon on black",
+                                              "render_resolution": "480p", "render_ratio": "16:9",
+                                              "render_duration": "1", "render_fps": "4"})
+        assert "Defaults saved" in r.text
+        page = c.post("/p/cubes/shots").text  # new shots use the project's default engine
+        sid = re.search(r"/p/cubes/shots/(\w{8})/code/generate", page).group(1)
+        assert "Scene code" in page and "Seed media" not in page
+
+        c.post(f"/p/cubes/shots/{sid}", data={"title": "Cube", "prompt": "a cube spinning", "engine": "threejs",
+                                              "render_fps": "", "auto_repair_present": "1", "auto_repair": "on"})
+        preview = c.get(f"/p/cubes/shots/{sid}/preview").text
+        assert "LLM prompt" in preview and "neon on black" in preview and "LLM will write it" in preview
+
+        r = c.post(f"/p/cubes/shots/{sid}/code/generate", data={"feedback": ""})
+        assert "Code generated: A cube spins." in r.text and "rotation.y" in r.text and "Live preview" in r.text
+        r = c.post(f"/p/cubes/shots/{sid}/code/generate", data={"feedback": "spin around z"})
+        assert "Code revised" in r.text and "rotation.z" in r.text
+        assert "spin around z" in llm.calls[1][1][0]["content"]
+
+        assert "rotation.z" in c.get(f"/p/cubes/shots/{sid}/code/raw").text
+        live = c.get(f"/p/cubes/shots/{sid}/threejs/live").text
+        assert "importmap" in live and '"mode": "live"' in live and "code/raw" in live
+
+        c.post(f"/p/cubes/shots/{sid}", data={"title": "Cube", "prompt": "a cube spinning", "engine": "threejs",
+                                              "code": GOOD_JS.replace("rotation.y", "rotation.x")})
+        assert "rotation.x" in c.get(f"/p/cubes/shots/{sid}/code/raw").text
+
+        runs = c.post(f"/p/cubes/shots/{sid}/generate").text
+        assert "Cannot generate" not in runs
+        for _ in range(200):
+            runs = c.get(f"/p/cubes/shots/{sid}/runs").text
+            if "selected take" in runs:
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError(f"render did not finish: {runs}")
+        assert "threejs · 854×480 · 4 fps" in runs and "render log" in runs
+        assert "rotation.x" in renderer.rendered[0]
+
+        dup = c.post(f"/p/cubes/shots/{sid}/duplicate").text
+        new_sid = re.search(r"/p/cubes/shots/(\w{8})/code/generate", dup).group(1)
+        assert "rotation.x" in c.get(f"/p/cubes/shots/{new_sid}/code/raw").text

@@ -1,4 +1,4 @@
-"""kwarai-video: a local studio for planning and rendering Seedance 2.0 video projects."""
+"""kwarai-video: a local studio for Seedance 2.0 video and LLM-written Blender / Three.js animations."""
 
 from __future__ import annotations
 
