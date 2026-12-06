@@ -165,7 +165,7 @@ def test_scene_assets_flow(tmp_path):
 
         preview = c.get(f"{base}/preview").text
         assert "`robot` (hero-robot.glb" in preview and "faces +Z" in preview and "GLTFLoader" in preview
-        assert "describe what it shows" in preview  # MiniMax default: reference images are not sent
+        assert "describe what it shows" in preview  # the injected fake codegen has vision off
 
         live = c.get(f"{base}/threejs/live").text
         assert '"robot": "/files/robots/assets/hero-robot.glb"' in live and "beat.wav" not in live

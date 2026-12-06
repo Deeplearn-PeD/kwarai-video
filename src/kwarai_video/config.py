@@ -9,6 +9,10 @@ from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+# Models whose Anthropic-compatible endpoint accepts image input (checked by a test call for MiniMax-M4).
+VISION_MODEL_PREFIXES = ("claude-", "minimax-m4")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
@@ -24,7 +28,8 @@ class Settings(BaseSettings):
     llm_max_tokens: int = 32000
     llm_effort: str = "high"  # Claude models only: low | medium | high | xhigh | max
     llm_timeout: float = 600.0
-    # Send reference images to the LLM as images: "auto" = only for Claude models, or "true" / "false"
+    # Send reference images to the LLM as images: "auto" = for models known to accept images (Claude, MiniMax-M4),
+    # or "true" / "false"
     llm_vision: str = "auto"
 
     # Local renderers for code-driven shots
@@ -57,7 +62,8 @@ class Settings(BaseSettings):
             return True
         if self.llm_vision.lower() in ("false", "0", "no", "off"):
             return False
-        return self.llm_model.startswith("claude-")
+        model = self.llm_model.lower()
+        return model.startswith(VISION_MODEL_PREFIXES)
 
     @property
     def workspace(self) -> Path:
