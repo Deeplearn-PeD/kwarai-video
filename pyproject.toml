@@ -1,6 +1,6 @@
 [project]
 name = "kwarai-video"
-version = "0.2.0"
+version = "0.2.1"
 description = "Local studio for AI video projects: Seedance 2.0 generative video and LLM-written Blender / Three.js 3D animations"
 readme = "README.md"
 authors = [

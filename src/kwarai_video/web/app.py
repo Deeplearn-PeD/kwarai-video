@@ -439,20 +439,21 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         if not codegen.ready:
             return back(shot_url(slug, shot_id) + "#code", err="The LLM is not configured; set LLM_API_KEY in .env")
         current = ws.read_scene(slug, shot)
-        if feedback.strip() and not current.strip():
-            return back(shot_url(slug, shot_id) + "#code", err="There is no code to revise yet; generate it first")
-        if not feedback.strip() and not (shot.prompt.strip() or shot.script_text.strip()):
+        # With code, the text revises it; without code (or with an empty box) the code is written from scratch,
+        # and any text is passed along as extra instructions.
+        revising = bool(feedback.strip() and current.strip())
+        if not (shot.prompt.strip() or shot.script_text.strip() or feedback.strip()):
             return back(shot_url(slug, shot_id) + "#code", err="Write a prompt for the shot first")
         try:
-            if feedback.strip():
+            if revising:
                 result = await codegen.revise(project, shot, settings_, current, feedback, ws.assets_dir(slug))
             else:
-                result = await codegen.generate(project, shot, settings_, ws.assets_dir(slug))
+                result = await codegen.generate(project, shot, settings_, ws.assets_dir(slug), instructions=feedback)
         except CodegenError as exc:
             return back(shot_url(slug, shot_id) + "#code", err=f"Code generation failed: {exc}")
         ws.write_scene(slug, shot, result.code)
         note = result.explanation.splitlines()[0][:200] if result.explanation else ""
-        msg = ("Code revised" if feedback.strip() else "Code generated") + (f": {note}" if note else "")
+        msg = ("Code revised" if revising else "Code generated") + (f": {note}" if note else "")
         return back(shot_url(slug, shot_id) + "#code", msg=msg)
 
     @app.post("/p/{slug}/shots/{shot_id}/code")

@@ -248,7 +248,7 @@
   <article class="codegen">
       <form method="post" action="{{ base }}/code/generate" id="codegen-form"
             onsubmit="if (this.dataset.busy) return false; if (window.kwCodeDirty && !confirm('You have unsaved code changes, and the LLM answer will replace them. Continue?')) return false; this.dataset.busy = '1'; const b = this.querySelector('button[type=submit]'); b.setAttribute('aria-busy', 'true'); b.textContent = 'Waiting for the LLM… (this can take several minutes)'; setTimeout(() => b.disabled = true);">
-        <label>Ask the LLM <small class="muted">({{ status.llm_model }}; leave empty to write the code from scratch from the prompt, or describe changes to the current code)</small>
+        <label>Ask the LLM <small class="muted">({{ status.llm_model }}; {% if code.strip() %}describe changes to the current code, or leave empty to rewrite it from scratch from the prompt{% else %}the code is written from the shot's prompt; add extra instructions here if you like{% endif %})</small>
           <textarea name="feedback" rows="2" placeholder="e.g. make the camera orbit slower, add fog, use warmer light…"></textarea>
         </label>
         <button type="submit" class="secondary" {{ 'disabled' if not status.llm }}>{{ 'Revise code' if code.strip() else 'Generate with LLM' }}</button>
