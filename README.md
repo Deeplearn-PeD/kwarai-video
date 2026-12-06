@@ -43,10 +43,12 @@ Pick the engine in the shot editor, or set **Engine for new shots** in the proje
 
 1. **Describe the shot** in the prompt: objects, motion, camera move, lighting, materials. The project's
    **visual style** notes and the shot's script excerpt are sent along, to keep shots consistent.
-2. **Generate with LLM** writes the scene code into `scenes/<shot>.py` (Blender) or `scenes/<shot>.js` (Three.js).
-   The code is shown in an editor; change it by hand, or type feedback ("slower camera, add fog") and click
-   **Revise code**.
-3. Three.js shots get a **live preview** that runs the saved code in your browser.
+2. Open the shot's **Code** tab. **Generate with LLM** writes the scene code into `scenes/<shot>.py` (Blender) or
+   `scenes/<shot>.js` (Three.js). The tab has a full code editor (Monaco, the editor of VS Code) with syntax
+   highlighting and completions for the Blender API (`bpy.data.`, `bpy.ops.mesh.`, `KW[...]`), every `THREE.*`
+   class, and the shot's asset names. **Ctrl+S** saves without reloading the page. To change the code with the
+   LLM, type feedback ("slower camera, add fog") and click **Revise code**.
+3. Three.js shots get a **live preview** next to the editor; it runs the saved code and reloads after each save.
 4. **Render** produces a take. If the shot has no code yet, the LLM writes it first. If rendering fails and
    **Auto-repair** is on, the error output goes back to the LLM and the fixed code is rendered, up to
    `MAX_REPAIRS` times. The fix is saved to the scene file. Each take keeps the exact code it rendered and the
@@ -79,6 +81,23 @@ URL in Three.js (in both the live preview and the final render). After adding or
 revise the code so it uses them. Prefer `.glb` over `.gltf`: a `.gltf` that references external `.bin` or texture
 files only works if those files are uploaded too, with their original names.
 
+### Save as asset: reuse objects from a Blender take
+
+A successful Blender take can save the objects it built as project assets, so other shots reuse the same character
+or prop instead of having the LLM rebuild it (shorter code, faster generation, a consistent look). Open
+**Save as asset…** on the take (older takes first need **Find objects to save**). Then pick a collection or a root
+object with its children, give it a name and a note for the LLM, and choose the formats:
+
+- **.blend** for Blender shots. It keeps the exact Blender materials, shader nodes and modifiers; the LLM appends it
+  with `bpy.data.libraries.load`.
+- **.glb** for Three.js shots (and Blender). Procedural materials may not carry over exactly.
+
+The take's exact code is re-run in Blender, posed at the first frame, and the chosen objects are exported into
+`assets/`, centred on the origin with their base at z = 0 (optional), without their animation unless you keep it.
+A small `<file>.json` next to each saved file holds its description and note, which the LLM receives when the asset
+is attached to a shot ("Attach a project file" in the Scene assets panel). The LLM is asked to put each reusable
+thing in its own collection, so new takes list their objects by name.
+
 **Reference images and vision:** reference images are sent to the LLM as pictures when `LLM_VISION` allows it.
 The default `auto` sends them to models known to accept images: MiniMax-M4 (the default) and Claude. For another
 model, set `LLM_VISION=true` if it accepts images, or `false` if requests with images fail. Without vision the LLM
@@ -96,8 +115,13 @@ LLM_MODEL=MiniMax-M4                             # default
 ```
 
 To use Claude, leave `LLM_BASE_URL` empty and set `LLM_MODEL=claude-opus-5-5`. The key can be `LLM_API_KEY`,
-`ANTHROPIC_API_KEY` or an `ant auth login` profile. For Claude models the app also turns on adaptive thinking,
-`LLM_EFFORT`, and server-side refusal fallback.
+`ANTHROPIC_API_KEY` or an `ant auth login` profile. For Claude models the app also turns on adaptive thinking and
+server-side refusal fallback.
+
+`LLM_EFFORT` sets how much the model reasons before answering. By default it is `high` for Claude and `low` for
+other models: at higher effort MiniMax-M4 can spend its whole output budget (`LLM_MAX_TOKENS`) planning a
+detailed scene and never write the code. If a reply still runs out while planning, the app retries once at low
+effort with an instruction to write the code right away. Generation usually takes one to a few minutes.
 
 ### The code contracts
 

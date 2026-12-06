@@ -94,7 +94,8 @@ async def test_minimax_request_shape():
     assert auth == "mm-key"
     body = seen["body"]
     assert body["model"] == "MiniMax-M4" and body["system"] == "sys" and body["stream"] is True
-    assert "thinking" not in body and "output_config" not in body and "fallbacks" not in body
+    assert "thinking" not in body and "fallbacks" not in body
+    assert body["output_config"] == {"effort": "low"}  # MiniMax default effort
     await llm.aclose()
 
 
@@ -185,3 +186,41 @@ def test_vision_setting():
     assert not Settings(_env_file=None, llm_model="MiniMax-M3").vision
     assert Settings(_env_file=None, llm_model="other-model", llm_vision="true").vision
     assert not Settings(_env_file=None, llm_vision="false").vision
+
+
+async def test_reply_with_only_thinking_raises_reasoning_exhausted():
+    from kwarai_video.codegen import ReasoningExhausted
+
+    events = [
+        ("message_start", {"type": "message_start", "message": {
+            "id": "m", "type": "message", "role": "assistant", "model": "m", "content": [],
+            "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 5, "output_tokens": 0}}}),
+        ("content_block_start", {"type": "content_block_start", "index": 0,
+                                 "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+        ("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                 "delta": {"type": "thinking_delta", "thinking": "hmm, the bloom threshold..."}}),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        ("message_delta", {"type": "message_delta", "delta": {"stop_reason": "max_tokens", "stop_sequence": None},
+                           "usage": {"output_tokens": 32000}}),
+        ("message_stop", {"type": "message_stop"}),
+    ]
+    body = "".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in events).encode()
+    llm = _llm_with(lambda r: httpx2.Response(200, content=body, headers={"content-type": "text/event-stream"}),
+                    api_key="k", base_url="https://api.minimax.io/anthropic", model="MiniMax-M4")
+    with pytest.raises(ReasoningExhausted, match="32000 tokens"):
+        await llm.complete("sys", [{"role": "user", "content": "hi"}])
+
+
+async def test_generator_retries_once_at_low_effort_after_reasoning_runs_out():
+    from kwarai_video.codegen import ReasoningExhausted
+
+    gen, llm = make_codegen(ReasoningExhausted("ran out"), fenced(GOOD_JS))
+    result = await gen.generate(Project(name="P"), Shot(engine=Engine.THREEJS, prompt="cube"), RenderSettings())
+    assert result.code == GOOD_JS.strip()
+    assert llm.efforts == [None, "low"]
+    assert "spent its entire output budget on planning" in llm.calls[1][1][0]["content"]
+    assert "short plan of at most 6 bullet points" in llm.calls[0][0]
+
+    gen, _ = make_codegen(ReasoningExhausted("ran out"), ReasoningExhausted("ran out again"))
+    with pytest.raises(ReasoningExhausted):
+        await gen.generate(Project(name="P"), Shot(engine=Engine.THREEJS, prompt="cube"), RenderSettings())

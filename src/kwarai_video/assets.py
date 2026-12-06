@@ -17,7 +17,7 @@ from PIL import Image
 from .models import AssetRole, MediaKind, SceneAsset
 
 ROLE_EXTS: dict[AssetRole, set[str]] = {
-    AssetRole.MODEL: {".glb", ".gltf", ".obj", ".fbx", ".stl", ".ply"},
+    AssetRole.MODEL: {".glb", ".gltf", ".obj", ".fbx", ".stl", ".ply", ".blend"},
     AssetRole.TEXTURE: {".png", ".jpg", ".jpeg", ".webp"},
     AssetRole.HDRI: {".hdr", ".exr"},
     AssetRole.FONT: {".ttf", ".otf"},
@@ -56,9 +56,49 @@ def clean_name(name: str) -> str:
     return ("a_" + name if name[:1].isdigit() else name)[:64]
 
 
+BLENDER_ONLY_EXTS = {".blend"}
+
+
+# ----- sidecar metadata for assets saved from takes -------------------------------------------
+def meta_path(path: Path) -> Path:
+    return path.with_name(path.name + ".json")
+
+
+def read_meta(path: Path) -> dict:
+    try:
+        return json.loads(meta_path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def write_meta(path: Path, info: str, note: str, **extra) -> None:
+    meta_path(path).write_text(json.dumps({"info": info, "note": note, **extra}, indent=1), encoding="utf-8")
+
+
+def describe_saved(summary: dict, fmt: str, collection: str) -> str:
+    """The info line for an asset saved from a take, from the export summary."""
+    parts = [f"{'Blender file' if fmt == 'blend' else 'glTF'}, {summary['objects']} object(s), "
+             f"{summary['meshes']} mesh(es), {summary['materials']} material(s)"]
+    b = summary.get("bounds")
+    if b:
+        size, center = b["size"], b["center"]
+        if fmt == "glb":  # glTF is Y-up: Blender (x, y, z) -> (x, z, -y)
+            size, center = [size[0], size[2], size[1]], [center[0], center[2], -center[1]]
+        f = lambda v: ", ".join(f"{x:.3g}" for x in v)  # noqa: E731
+        parts.append(f"size ({f(size)}), center ({f(center)}), {'Z' if fmt == 'blend' else 'Y'}-up")
+    if fmt == "blend":
+        parts.append(f"collection {collection!r}")
+    if summary.get("animated"):
+        parts.append("includes its animation")
+    return "; ".join(parts)
+
+
 # ----- inspection ----------------------------------------------------------------------------
 def inspect(path: Path, role: AssetRole) -> str:
     """A one-line description of what the file contains, for the LLM. Never raises."""
+    meta = read_meta(path)
+    if meta.get("info"):
+        return meta["info"]
     try:
         if role in (AssetRole.TEXTURE, AssetRole.REFERENCE):
             with Image.open(path) as im:
@@ -104,6 +144,8 @@ def _inspect_model(path: Path) -> str:
         return _inspect_stl(path)
     if ext == ".ply":
         return _inspect_ply(path)
+    if ext == ".blend":
+        return "Blender file (append its collections with bpy.data.libraries.load)"
     return f"{ext.lstrip('.').upper()} model ({path.stat().st_size // 1024} KB)"
 
 
@@ -247,4 +289,4 @@ def make_asset(filename: str, path: Path, existing: list[SceneAsset], role: Asse
     if role is None:
         return None
     name = asset_name(label or filename, {a.name for a in existing})
-    return SceneAsset(role=role, file=filename, name=name, info=inspect(path, role))
+    return SceneAsset(role=role, file=filename, name=name, info=inspect(path, role), note=read_meta(path).get("note", ""))

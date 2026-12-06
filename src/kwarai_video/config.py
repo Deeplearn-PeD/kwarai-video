@@ -26,7 +26,9 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.minimax.io/anthropic"
     llm_model: str = "MiniMax-M4"
     llm_max_tokens: int = 32000
-    llm_effort: str = "high"  # Claude models only: low | medium | high | xhigh | max
+    # Reasoning effort: low | medium | high | xhigh | max. Empty = per model: "high" for Claude, "low" otherwise
+    # (MiniMax-M4 at higher effort can spend its whole output budget planning).
+    llm_effort: str = ""
     llm_timeout: float = 600.0
     # Send reference images to the LLM as images: "auto" = for models known to accept images (Claude, MiniMax-M4),
     # or "true" / "false"
@@ -36,6 +38,8 @@ class Settings(BaseSettings):
     blender_bin: str = "blender"
     threejs_version: str = "0.170.0"
     threejs_cdn: str = "https://cdn.jsdelivr.net/npm"
+    monaco_version: str = "0.52.2"  # code editor in the shot page's Code tab
+    monaco_cdn: str = "https://cdn.jsdelivr.net/npm"
     render_concurrency: int = 1
     render_timeout: float = 3600.0
     max_repairs: int = 2  # LLM fix-up rounds after a failed render

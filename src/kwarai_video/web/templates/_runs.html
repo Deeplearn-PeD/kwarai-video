@@ -1,6 +1,7 @@
 {% set base = '/p/' ~ project.slug ~ '/shots/' ~ shot.id %}
 <div {% if polling %}hx-get="{{ base }}/runs" hx-trigger="every 5s" hx-swap="outerHTML" hx-target="this"{% endif %}>
 {% if err %}<div class="flash bad">{{ err }}</div>{% endif %}
+{% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
 {% for r in runs %}
   <div class="run {{ 'selected' if take and take.id == r.id }}">
     <div class="row spread">
@@ -26,9 +27,41 @@
     {% if r.error %}{% if r.status.terminal %}<details class="bad-text" open><summary><small>{{ r.error.splitlines()[0] }}</small></summary><pre><code>{{ r.error }}</code></pre></details>
       {% else %}<p class="muted"><small>{{ r.error }}</small></p>{% endif %}{% endif %}
     {% if r.code_file or r.log_file %}<small>
-      {% if r.code_file %}<a href="/files/{{ project.slug }}/renders/{{ shot.id }}/{{ r.id }}/{{ r.code_file }}" target="_blank">code used</a>{% endif %}
+      {% if r.code_file %}<a href="/files/{{ project.slug }}/renders/{{ shot.id }}/{{ r.id }}/{{ r.code_file }}" target="_blank">code used</a>
+        {% if r.engine == shot.engine %}<form method="post" action="{{ base }}/runs/{{ r.id }}/restore-code" class="inline-form"
+              onsubmit="return confirm('Replace the shot\'s current code with the code this take was rendered with?')">
+          · <button class="link-button">restore this code</button></form>{% endif %}{% endif %}
       {% if r.log_file %} · <a href="/files/{{ project.slug }}/renders/{{ shot.id }}/{{ r.id }}/{{ r.log_file }}" target="_blank">render log</a>{% endif %}
     </small>{% endif %}
+    {% if r.id in manifests %}{% set items = manifests[r.id] %}
+    <details class="save-asset" {{ 'open' if open_save == r.id }}>
+      <summary><small>Save as asset…</small></summary>
+      {% if items is none %}
+        <p><small class="muted">Re-runs this take's code to list the objects it builds (a few seconds).</small></p>
+        <button class="outline small" hx-post="{{ base }}/runs/{{ r.id }}/scan-objects" hx-target="#runs">Find objects to save</button>
+      {% elif not items %}
+        <p><small class="muted">This take has no objects that can be saved (only cameras and lights).</small></p>
+      {% else %}
+      <form hx-post="{{ base }}/runs/{{ r.id }}/save-asset" hx-target="#runs" class="save-asset-form"
+            hx-on::before-request="this.querySelector('button').setAttribute('aria-busy', 'true')">
+        <label><small>Object</small>
+          <select name="target">
+            {% for i in items %}<option value="{{ i.kind }}:{{ i.name }}">{{ i.name }}{{ ' (collection)' if i.kind == 'collection' }} · {{ i.objects }} part{{ 's' if i.objects != 1 }}{% if i.bounds %} · {{ i.bounds.size | join(' × ') }}{% endif %}{{ ' · animated' if i.animated }}</option>{% endfor %}
+          </select>
+        </label>
+        <input name="asset_name" placeholder="Asset name (default: the object's name)">
+        <input name="note" placeholder="Note for the LLM, e.g. “EpidBot, the hero robot; faces −Y”">
+        <div class="checks">
+          <label class="check"><input type="checkbox" name="formats" value="blend" checked> <small>.blend (Blender shots; exact materials)</small></label>
+          <label class="check"><input type="checkbox" name="formats" value="glb"> <small>.glb (Three.js and Blender)</small></label>
+          <label class="check"><input type="checkbox" name="recenter" checked> <small>Centre at the origin, on the ground</small></label>
+          <label class="check"><input type="checkbox" name="keep_animation"> <small>Keep its animation</small></label>
+        </div>
+        <button class="small">Save to project assets</button>
+      </form>
+      {% endif %}
+    </details>
+    {% endif %}
     {% if r.prompt != shot.prompt %}<details><summary><small>Prompt used</small></summary><small>{{ r.prompt }}</small></details>{% endif %}
     {% if r.request %}<details><summary><small>Request sent{% if r.task_id %} (task {{ r.task_id }}){% endif %}</small></summary><pre><code>{{ r.request | tojson(indent=2) }}</code></pre></details>{% endif %}
   </div>

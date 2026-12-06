@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from ..models import Engine, RenderSettings
 from . import LOG_FILE, RenderError, run_logged, tail
 
 HARNESS = Path(__file__).with_name("blender_harness.py")
+OBJECTS_FILE = "objects.json"  # saveable collections / objects of a take
 
 
 @lru_cache
@@ -39,36 +41,72 @@ class BlenderRenderer:
         version = blender_version(self.binary)
         return (True, f"Blender {version}") if version else (False, f"'{self.binary}' not found on PATH")
 
-    async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path,
-                            assets: dict[str, Path] | None = None) -> Path:
+    async def _run(self, code: str, settings: RenderSettings, work_dir: Path, assets: dict[str, Path] | None,
+                   log: Path, **job_extra) -> None:
+        """Run the harness on `code` in `work_dir`. `job_extra` selects the mode (render / scan / export)."""
         ok, detail = self.status()
         if not ok:
             raise RenderError(f"Blender is not available: {detail}")
-        frames = run_dir / "frames"
-        shutil.rmtree(frames, ignore_errors=True)
-        frames.mkdir(parents=True)
-        script = run_dir / "scene.py"
+        script = work_dir / "scene.py"
         script.write_text(code, encoding="utf-8")
         width, height = settings.size
         job = {
             "script": str(script),
-            "frames_dir": str(frames),
+            "frames_dir": str(work_dir / "frames"),
             "kw": {"width": width, "height": height, "fps": settings.fps, "frame_start": 1,
                    "frame_end": settings.frame_count, "duration": settings.duration, "seed": settings.seed,
                    "engine": settings.blender_engine.value, "samples": settings.samples,
                    "assets": {name: str(path.resolve()) for name, path in (assets or {}).items()}},
+            **job_extra,
         }
-        job_file = run_dir / "job.json"
+        job_file = work_dir / "job.json"
         job_file.write_text(json.dumps(job, indent=2), encoding="utf-8")
-        log = run_dir / LOG_FILE
         cmd = [shutil.which(self.binary) or self.binary, "-b", "--factory-startup", "-noaudio",
                "--python-exit-code", "1", "-P", str(HARNESS), "--", str(job_file)]
-        code_ = await run_logged(cmd, log, self.timeout, cwd=run_dir)
+        code_ = await run_logged(cmd, log, self.timeout, cwd=work_dir)
         if code_ != 0:
             raise RenderError(f"Blender exited with code {code_}", _relevant(tail(log)))
+
+    async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path,
+                            assets: dict[str, Path] | None = None) -> Path:
+        frames = run_dir / "frames"
+        shutil.rmtree(frames, ignore_errors=True)
+        frames.mkdir(parents=True)
+        await self._run(code, settings, run_dir, assets, run_dir / LOG_FILE,
+                        manifest=str(run_dir / OBJECTS_FILE))
         if not any(frames.glob("frame_*.png")):
-            raise RenderError("Blender finished without writing frames", _relevant(tail(log)))
+            raise RenderError("Blender finished without writing frames", _relevant(tail(run_dir / LOG_FILE)))
         return frames
+
+    async def scan_objects(self, code: str, settings: RenderSettings, run_dir: Path,
+                           assets: dict[str, Path] | None = None) -> list[dict]:
+        """List the saveable collections / root objects a take's code creates (writes run_dir/objects.json)."""
+        with tempfile.TemporaryDirectory(prefix="kwarai-scan-") as tmp:
+            work = Path(tmp)
+            await self._run(code, settings, work, assets, work / LOG_FILE, scan_only=True,
+                            manifest=str(run_dir / OBJECTS_FILE))
+        return json.loads((run_dir / OBJECTS_FILE).read_text(encoding="utf-8"))
+
+    async def export_asset(self, code: str, settings: RenderSettings, assets: dict[str, Path] | None,
+                           kind: str, name: str, asset_name: str, formats: set[str], keep_animation: bool,
+                           out_dir: Path, recenter: bool = True) -> tuple[dict[str, Path], dict]:
+        """Re-run `code` and save one collection / object family as .blend and/or .glb into out_dir.
+
+        Returns ({format: path}, summary of what was saved).
+        """
+        out_dir.mkdir(parents=True, exist_ok=True)
+        outputs = {fmt: out_dir / f"{asset_name}.{fmt}" for fmt in formats}
+        with tempfile.TemporaryDirectory(prefix="kwarai-export-") as tmp:
+            work = Path(tmp)
+            spec = {"kind": kind, "name": name, "asset_name": asset_name, "keep_animation": keep_animation,
+                    "recenter": recenter,
+                    "summary": str(work / "summary.json"), **{fmt: str(path) for fmt, path in outputs.items()}}
+            await self._run(code, settings, work, assets, work / LOG_FILE, export=spec)
+            summary = json.loads((work / "summary.json").read_text(encoding="utf-8"))
+        missing = [str(p) for p in outputs.values() if not p.is_file()]
+        if missing:
+            raise RenderError(f"Blender did not write {', '.join(missing)}")
+        return outputs, summary
 
 
 def _relevant(log: str) -> str:

@@ -103,8 +103,11 @@ def test_code_driven_shot_flow(tmp_path):
         live = c.get(f"/p/cubes/shots/{sid}/threejs/live").text
         assert "importmap" in live and '"mode": "live"' in live and "code/raw" in live
 
+        c.post(f"/p/cubes/shots/{sid}/code", data={"code": GOOD_JS.replace("rotation.y", "rotation.x")})
+        assert "rotation.x" in c.get(f"/p/cubes/shots/{sid}/code/raw").text
+        # saving the shot form never touches the code, even if a stale page sends a code field
         c.post(f"/p/cubes/shots/{sid}", data={"title": "Cube", "prompt": "a cube spinning", "engine": "threejs",
-                                              "code": GOOD_JS.replace("rotation.y", "rotation.x")})
+                                              "code": ""})
         assert "rotation.x" in c.get(f"/p/cubes/shots/{sid}/code/raw").text
 
         runs = c.post(f"/p/cubes/shots/{sid}/generate").text
@@ -180,3 +183,153 @@ def test_scene_assets_flow(tmp_path):
         sketch = next(a for a in Workspace(tmp_path / "ws").load("robots").shot(sid).assets if a.name == "sketch")
         r = c.post(f"{base}/assets/{sketch.id}/delete")
         assert "Asset removed" in r.text and "sketch.png ·" not in r.text
+
+
+def test_code_tab_editor_and_save_endpoint(tmp_path):
+    import json
+
+    from kwarai_video.models import Engine
+
+    from .fakes import GOOD_PY, FakeRenderer, make_codegen, make_glb
+
+    gen, _ = make_codegen()
+    settings = Settings(_env_file=None, kwarai_workspace=tmp_path / "ws")
+    app = create_app(settings, SeedanceClient("", BASE), codegen=gen, renderers={Engine.BLENDER: FakeRenderer(Engine.BLENDER)})
+    with TestClient(app) as c:
+        c.post("/projects", data={"name": "Ed"})
+        c.post("/p/ed/defaults", data={"default_engine": "blender"})
+        page = c.post("/p/ed/shots").text
+        sid = re.search(r"/p/ed/shots/(\w{8})/code/generate", page).group(1)
+        base = f"/p/ed/shots/{sid}"
+        c.post(f"{base}/assets/upload", files=[("files", ("robot.glb", make_glb(tmp_path / "robot.glb").read_bytes()))])
+
+        r = c.post(f"{base}/code", data={"code": GOOD_PY}, headers={"X-Fetch": "1"})
+        data = r.json()
+        assert data["ok"] and data["lines"] == GOOD_PY.count("\n") + 1 and len(data["version"]) == 12
+        r = c.post(f"{base}/code", data={"code": GOOD_PY + "\n# edited\n"})
+        assert "Code saved" in r.text and str(r.url).endswith("#code")
+        assert "# edited" in c.get(f"{base}/code/raw").text
+
+        page = c.get(base).text
+        assert 'data-tab="code"' in page and 'id="monaco"' in page and "/static/code-editor.js" in page
+        shot_form = page[page.index('id="shot-form"'):page.index("</form>", page.index('id="shot-form"'))]
+        assert 'name="code"' not in shot_form  # saving the shot can't overwrite code edits
+        cfg = json.loads(re.search(r"data-config='([^']*)'", page).group(1).replace("&#34;", '"'))
+        assert cfg["language"] == "python" and cfg["saveUrl"] == f"{base}/code"
+        assert cfg["assets"] == [{"name": "robot", "role": "model", "file": "robot.glb"}]
+        assert cfg["monacoBase"].endswith("/monaco-editor@0.52.2/min") and "three.module.js" in cfg["threeUrl"]
+
+        # Seedance shots have no Code tab
+        c.post(f"{base}", data={"title": "x", "engine": "seedance"})
+        assert 'data-tab="code"' not in c.get(base).text
+
+
+
+def test_code_saves_refuse_stale_versions_and_takes_can_restore_code(tmp_path):
+    import time
+
+    from kwarai_video.models import Engine
+
+    from .fakes import GOOD_JS, FakeRenderer, make_codegen
+
+    gen, _ = make_codegen()
+    settings = Settings(_env_file=None, kwarai_workspace=tmp_path / "ws", poll_interval=0.01)
+    app = create_app(settings, SeedanceClient("", BASE), codegen=gen, renderers={Engine.THREEJS: FakeRenderer()})
+    with TestClient(app) as c:
+        c.post("/projects", data={"name": "V"})
+        c.post("/p/v/defaults", data={"default_engine": "threejs", "render_duration": "1", "render_fps": "4"})
+        page = c.post("/p/v/shots").text
+        sid = re.search(r"/p/v/shots/(\w{8})/code/generate", page).group(1)
+        base = f"/p/v/shots/{sid}"
+        empty = c.get(f"{base}/code/version").json()["version"]
+        assert f'value="{empty}" id="code-version"' in c.get(base).text and 'id="code-initial"' in c.get(base).text
+
+        # the code changes elsewhere (e.g. the LLM) while a page still holds the empty version
+        v1 = c.post(f"{base}/code", data={"code": GOOD_JS, "version": empty}, headers={"X-Fetch": "1"}).json()["version"]
+        stale = c.post(f"{base}/code", data={"code": "", "version": empty}, headers={"X-Fetch": "1"})
+        assert stale.status_code == 409 and stale.json() == {"ok": False, "conflict": True, "version": v1}
+        assert c.get(f"{base}/code/raw").text.strip() == GOOD_JS.strip()
+        r = c.post(f"{base}/code", data={"code": "", "version": empty})
+        assert "your edit was not saved" in r.text
+        forced = c.post(f"{base}/code", data={"code": GOOD_JS + "// mine", "version": empty, "force": "1"},
+                        headers={"X-Fetch": "1"})
+        assert forced.status_code == 200 and "// mine" in c.get(f"{base}/code/raw").text
+
+        # render a take, change the code, then restore the take's code
+        c.post(f"{base}/code", data={"code": GOOD_JS})
+        c.post(f"{base}/generate")
+        for _ in range(200):
+            runs = c.get(f"{base}/runs").text
+            if "restore this code" in runs:
+                break
+            time.sleep(0.02)
+        run_id = re.search(rf"{base}/runs/([\w-]+)/restore-code", runs).group(1)
+        c.post(f"{base}/code", data={"code": "export default () => ({})"})
+        r = c.post(f"{base}/runs/{run_id}/restore-code")
+        assert f"Restored the code of take {run_id}" in r.text
+        assert c.get(f"{base}/code/raw").text.strip() == GOOD_JS.strip()
+
+
+def test_save_take_objects_as_assets(tmp_path):
+    import time
+
+    from kwarai_video.models import Engine
+    from kwarai_video.store import Workspace
+
+    from .fakes import GOOD_PY, FakeBlenderRenderer, FakeRenderer, make_codegen
+
+    blender = FakeBlenderRenderer()
+    gen, _ = make_codegen()
+    settings = Settings(_env_file=None, kwarai_workspace=tmp_path / "ws", poll_interval=0.01)
+    app = create_app(settings, SeedanceClient("", BASE), codegen=gen,
+                     renderers={Engine.BLENDER: blender, Engine.THREEJS: FakeRenderer()})
+    with TestClient(app) as c:
+        c.post("/projects", data={"name": "Bots"})
+        c.post("/p/bots/defaults", data={"default_engine": "blender", "render_duration": "1", "render_fps": "4"})
+        page = c.post("/p/bots/shots").text
+        sid = re.search(r"/p/bots/shots/(\w{8})/code/generate", page).group(1)
+        base = f"/p/bots/shots/{sid}"
+        c.post(base, data={"title": "Hello", "prompt": "robot waves", "engine": "blender"})
+        c.post(f"{base}/code", data={"code": GOOD_PY})
+        c.post(f"{base}/generate")
+        for _ in range(200):
+            runs = c.get(f"{base}/runs").text
+            if "Save as asset" in runs:
+                break
+            time.sleep(0.02)
+        run_id = re.search(rf"{base}/runs/([\w-]+)/save-asset", runs).group(1)
+        assert "Robot · 12 parts · 1.0 × 0.8 × 2.0 · animated" in runs
+
+        r = c.post(f"{base}/runs/{run_id}/save-asset", data={
+            "target": "object:Robot", "asset_name": "Hero Bot", "formats": ["blend", "glb"],
+            "recenter": "on", "note": "the hero robot"})
+        assert "Saved hero-bot.blend and hero-bot.glb to the project&#39;s assets" in r.text
+        assert blender.exports[-1] == dict(kind="object", name="Robot", asset_name="hero_bot",
+                                           formats={"blend", "glb"}, keep_animation=False, recenter=True)
+        assets_dir = Workspace(tmp_path / "ws").assets_dir("bots")
+        assert (assets_dir / "hero-bot.blend").is_file() and (assets_dir / "hero-bot.blend.json").is_file()
+        assert "Choose at least one format" in c.post(f"{base}/runs/{run_id}/save-asset",
+                                                      data={"target": "object:Robot"}).text
+
+        # reuse in a new Blender shot: the description and note come along
+        page = c.post("/p/bots/shots").text
+        sid2 = re.search(r"/p/bots/shots/(\w{8})/code/generate", page).group(1)
+        assert "hero-bot.blend" in page and "hero-bot.blend.json" not in page
+        c.post(f"/p/bots/shots/{sid2}/assets/attach", data={"file": "hero-bot.blend"})
+        preview = c.get(f"/p/bots/shots/{sid2}/preview").text
+        assert "`hero_bot` (hero-bot.blend; Blender file, 12 object(s)" in preview and "the hero robot" in preview
+        assert "libraries.load" in preview and "Organise the scene" in preview
+
+        # .blend cannot be used by Three.js shots; the .glb can
+        page = c.post("/p/bots/shots").text
+        sid3 = re.search(r"/p/bots/shots/(\w{8})/code/generate", page).group(1)
+        c.post(f"/p/bots/shots/{sid3}", data={"title": "T", "prompt": "x", "engine": "threejs"})
+        c.post(f"/p/bots/shots/{sid3}/assets/attach", data={"file": "hero-bot.blend"})
+        c.post(f"/p/bots/shots/{sid3}/assets/attach", data={"file": "hero-bot.glb"})
+        preview = c.get(f"/p/bots/shots/{sid3}/preview").text
+        assert ".blend files only work in Blender shots" in preview and "Y-up" in preview
+
+        # older takes without an object list get a scan button
+        (Workspace(tmp_path / "ws").run_dir("bots", sid, run_id) / "objects.json").unlink()
+        assert "Find objects to save" in c.get(f"{base}/runs").text
+        assert "Robot · 12 parts" in c.post(f"{base}/runs/{run_id}/scan-objects").text

@@ -64,6 +64,142 @@ except Exception:
 scene = bpy.context.scene  # the script may have switched scenes
 apply_output_settings()  # the harness owns output settings, whatever the script did
 
+
+# ----- saveable objects ---------------------------------------------------------------------------------------
+NOT_ASSETS = {"CAMERA", "LIGHT", "LIGHT_PROBE", "SPEAKER"}
+
+
+def descendants(obj):
+    out = []
+    for child in obj.children:
+        out.append(child)
+        out.extend(descendants(child))
+    return out
+
+
+def bounds(objects):
+    from mathutils import Vector
+
+    lo, hi = [float("inf")] * 3, [float("-inf")] * 3
+    for o in objects:
+        if o.type in NOT_ASSETS or not hasattr(o, "bound_box"):
+            continue
+        for corner in o.bound_box:
+            p = o.matrix_world @ Vector(corner)
+            for i in range(3):
+                lo[i], hi[i] = min(lo[i], p[i]), max(hi[i], p[i])
+    if lo[0] == float("inf"):
+        return None
+    return {"size": [round(h - l, 3) for l, h in zip(lo, hi)],
+            "center": [round((h + l) / 2, 3) for l, h in zip(lo, hi)]}
+
+
+def animated(objects):
+    return any(o.animation_data and o.animation_data.action for o in objects)
+
+
+def describe(kind, name, objects):
+    meshes = [o for o in objects if o.type == "MESH"]
+    return {"kind": kind, "name": name, "objects": len(objects), "meshes": len(meshes),
+            "materials": len({s.material.name for o in objects for s in getattr(o, "material_slots", []) if s.material}),
+            "bounds": bounds(objects), "animated": animated(objects)}
+
+
+def manifest():
+    """Collections under the scene collection, and root objects (with their children) that are not in one."""
+    items, in_collections = [], set()
+    for coll in scene.collection.children_recursive:
+        objs = [o for o in coll.all_objects if o.type not in NOT_ASSETS]
+        if objs:
+            items.append(describe("collection", coll.name, objs))
+            in_collections.update(o.name for o in objs)
+    for obj in scene.collection.objects:
+        if obj.parent is None and obj.type not in NOT_ASSETS and obj.name not in in_collections:
+            family = [obj] + [d for d in descendants(obj) if d.type not in NOT_ASSETS]
+            items.append(describe("object", obj.name, family))
+    return sorted(items, key=lambda i: (-i["objects"], i["name"]))
+
+
+def target_objects(kind, name):
+    if kind == "collection":
+        coll = bpy.data.collections.get(name)
+        if coll is None:
+            raise SystemExit(f"KWARAI: collection {name!r} not found")
+        return [o for o in coll.all_objects if o.type not in NOT_ASSETS]
+    obj = bpy.data.objects.get(name)
+    if obj is None:
+        raise SystemExit(f"KWARAI: object {name!r} not found")
+    return [obj] + [d for d in descendants(obj) if d.type not in NOT_ASSETS]
+
+
+def recenter(objects):
+    """Move the objects so they are centred on the world origin, with their lowest point on the ground (z = 0)."""
+    from mathutils import Vector
+
+    b = bounds(objects)
+    if b is None:
+        return
+    lowest = b["center"][2] - b["size"][2] / 2
+    offset = Vector((b["center"][0], b["center"][1], lowest))
+    family = {o.name for o in objects}
+    for o in objects:
+        if o.parent is None or o.parent.name not in family:  # move only the tops of the hierarchy
+            o.matrix_world.translation -= offset
+    bpy.context.view_layer.update()
+
+
+def export(spec):
+    """Save one collection / object family to .blend and/or .glb, posed at the first frame."""
+    scene.frame_set(scene.frame_start)
+    objects = target_objects(spec["kind"], spec["name"])
+    if not spec.get("keep_animation"):
+        for o in objects:
+            o.animation_data_clear()  # keeps the first-frame pose
+            if getattr(o.data, "shape_keys", None) is not None:
+                o.data.shape_keys.animation_data_clear()
+    if spec.get("recenter", True):
+        recenter(objects)
+    if spec["kind"] == "collection":
+        coll = bpy.data.collections[spec["name"]]
+    else:  # gather the object family into a collection named after the asset
+        coll = bpy.data.collections.new(spec["asset_name"])
+        scene.collection.children.link(coll)
+        for o in objects:
+            coll.objects.link(o)
+    if spec.get("blend"):
+        for img in bpy.data.images:  # textures travel inside the .blend
+            if img.source == "FILE" and img.filepath and not img.packed_file:
+                try:
+                    img.pack()
+                except RuntimeError:
+                    pass
+        bpy.data.libraries.write(spec["blend"], {coll}, fake_user=True, compress=True)
+        print(f"KWARAI: wrote {spec['blend']}", flush=True)
+    if spec.get("glb"):
+        for o in scene.objects:
+            o.select_set(False)
+        for o in objects:
+            o.hide_set(False)
+            o.select_set(True)
+        bpy.ops.export_scene.gltf(filepath=spec["glb"], use_selection=True, export_format="GLB",
+                                  export_apply=True, export_animations=bool(spec.get("keep_animation")))
+        print(f"KWARAI: wrote {spec['glb']}", flush=True)
+    return describe(spec["kind"], spec["name"], objects)
+
+
+if job.get("manifest"):
+    with open(job["manifest"], "w", encoding="utf-8") as fh:
+        json.dump(manifest(), fh, indent=1)
+
+if job.get("export"):
+    summary = export(job["export"])
+    with open(job["export"]["summary"], "w", encoding="utf-8") as fh:
+        json.dump(summary, fh, indent=1)
+    sys.exit(0)
+if job.get("scan_only"):
+    sys.exit(0)
+
+# ----- render -------------------------------------------------------------------------------------------------
 if scene.camera is None:
     cameras = [o for o in scene.objects if o.type == "CAMERA"]
     if not cameras:

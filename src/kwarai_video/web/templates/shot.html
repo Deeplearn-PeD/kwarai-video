@@ -11,7 +11,13 @@
 {% endblock %}
 {% block content %}
 {% set base = '/p/' ~ project.slug ~ '/shots/' ~ shot.id %}
-<div class="grid shot-layout">
+{% if shot.engine.is_code %}
+<nav class="tabs" role="tablist">
+  <a href="#shot" role="tab" data-tab="shot">Shot</a>
+  <a href="#code" role="tab" data-tab="code">Code <small class="muted">{{ shot.engine.code_ext }}</small></a>
+</nav>
+{% endif %}
+<div class="grid shot-layout" data-panel="shot">
   <section>
     <form method="post" action="{{ base }}" id="shot-form">
       <div class="grid two">
@@ -36,24 +42,12 @@
       <input type="hidden" name="auto_repair_present" value="1">
       <label class="check"><input type="checkbox" role="switch" name="auto_repair" {{ 'checked' if shot.auto_repair }}>
         <span>Auto-repair <small class="muted">(if a render fails, send the error to the LLM and retry with its fix)</small></span></label>
-      <section id="code">
-        <label>Scene code <small class="muted">({{ 'scenes/' ~ shot.id ~ shot.engine.code_ext }}; edit freely, then save)</small>
-          <textarea name="code" rows="22" class="code" spellcheck="false" placeholder="No code yet. Use “Generate with LLM” below, or write it yourself.">{{ code }}</textarea>
-        </label>
-      </section>
+      <p class="muted"><small>Scene code: {% if code.strip() %}{{ code.count('\n') + 1 }} lines in <code>scenes/{{ shot.id ~ shot.engine.code_ext }}</code>{% else %}none yet{% endif %}.
+        <a href="#code" data-tab="code">Open the Code tab</a> to view, edit or generate it.</small></p>
       <label>Notes <textarea name="notes" rows="2">{{ shot.notes }}</textarea></label>
       <button type="submit">Save shot</button>
     </form>
 
-    <article class="codegen">
-      <form method="post" action="{{ base }}/code/generate" onsubmit="this.querySelector('button').setAttribute('aria-busy','true')">
-        <label>Ask the LLM <small class="muted">({{ status.llm_model }}; leave empty to write the code from scratch from the prompt, or describe changes to the current code)</small>
-          <textarea name="feedback" rows="2" placeholder="e.g. make the camera orbit slower, add fog, use warmer light…"></textarea>
-        </label>
-        <button type="submit" class="secondary" {{ 'disabled' if not status.llm }}>{{ 'Revise code' if code.strip() else 'Generate with LLM' }}</button>
-        <small class="muted">Save your edits first: the LLM's answer replaces the scene code.</small>
-      </form>
-    </article>
 
     <section id="assets">
       <h4>Scene assets</h4>
@@ -199,14 +193,6 @@
   </section>
 
   <aside>
-    {% if shot.engine == Engine.THREEJS and code.strip() %}
-    <article>
-      <header class="row spread"><strong>Live preview</strong>
-        <button class="outline small" onclick="document.getElementById('live').src = document.getElementById('live').src">Reload</button></header>
-      <iframe id="live" class="live" src="{{ base }}/threejs/live" title="Three.js live preview"></iframe>
-      <small class="muted">Runs the saved code in your browser in real time. The final render is frame-exact.</small>
-    </article>
-    {% endif %}
     <article>
       <header class="row spread"><strong>Check &amp; request preview</strong>
         <button class="outline small" hx-get="{{ base }}/preview" hx-target="#preview">Refresh</button></header>
@@ -224,4 +210,69 @@
     </article>
   </aside>
 </div>
+
+{% if shot.engine.is_code %}
+<section class="code-panel" data-panel="code" id="code" hidden>
+  <div class="row spread code-toolbar">
+    <span><strong>Scene code</strong> <code>scenes/{{ shot.id ~ shot.engine.code_ext }}</code>
+      <small id="code-status" class="muted">{{ 'Saved' if code.strip() else 'No code yet' }}</small></span>
+    <span class="row">
+      <small class="muted">Ctrl+Space: suggestions · Ctrl+S: save</small>
+      <button type="submit" form="code-form" id="code-save" class="small">Save code</button>
+    </span>
+  </div>
+  <div class="code-layout{{ ' with-preview' if shot.engine == Engine.THREEJS }}">
+    <form method="post" action="{{ base }}/code" id="code-form" autocomplete="off">
+      <input type="hidden" name="version" value="{{ editor_config.version }}" id="code-version">
+      <div id="code-notice" class="flash warn" hidden></div>
+      <textarea name="code" id="code-text" class="code" rows="30" spellcheck="false" autocomplete="off"
+                placeholder="No code yet. Use “Generate with LLM” below, or write it yourself.">{{ code }}</textarea>
+      <div id="monaco" class="monaco-host" hidden data-config='{{ editor_config | tojson }}'></div>
+      <script type="application/json" id="code-initial">{{ code | tojson }}</script>
+    </form>
+    {% if shot.engine == Engine.THREEJS %}
+    <aside>
+      <article>
+        <header class="row spread"><strong>Live preview</strong>
+          <button class="outline small" type="button" onclick="const f = document.getElementById('live'); f.src = f.src">Reload</button></header>
+        {% if code.strip() %}<iframe id="live" class="live" src="{{ base }}/threejs/live" title="Three.js live preview" loading="lazy"></iframe>
+        {% else %}<p class="muted">The preview appears once the shot has code.</p>{% endif %}
+        <small class="muted">Runs the saved code in real time and reloads after each save. The final render is frame-exact.</small>
+      </article>
+    </aside>
+    {% endif %}
+  </div>
+  <article class="codegen">
+      <form method="post" action="{{ base }}/code/generate" id="codegen-form"
+            onsubmit="if (this.dataset.busy) return false; if (window.kwCodeDirty && !confirm('You have unsaved code changes, and the LLM answer will replace them. Continue?')) return false; this.dataset.busy = '1'; const b = this.querySelector('button[type=submit]'); b.setAttribute('aria-busy', 'true'); b.textContent = 'Waiting for the LLM… (this can take several minutes)'; setTimeout(() => b.disabled = true);">
+        <label>Ask the LLM <small class="muted">({{ status.llm_model }}; leave empty to write the code from scratch from the prompt, or describe changes to the current code)</small>
+          <textarea name="feedback" rows="2" placeholder="e.g. make the camera orbit slower, add fog, use warmer light…"></textarea>
+        </label>
+        <button type="submit" class="secondary" {{ 'disabled' if not status.llm }}>{{ 'Revise code' if code.strip() else 'Generate with LLM' }}</button>
+        <small class="muted">The LLM's answer replaces the code in the editor.</small>
+      </form>
+    </article>
+</section>
+<script src="/static/code-editor.js" defer></script>
+{% endif %}
+<script>
+  // Shot / Code tabs, driven by the URL hash (#code opens the editor; anything else shows the shot).
+  (function () {
+    const tabs = document.querySelectorAll('[data-tab]');
+    if (!document.querySelector('[data-panel="code"]')) return;
+    function show() {
+      const name = location.hash === '#code' ? 'code' : 'shot';
+      document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== name);
+      document.querySelectorAll('nav.tabs [data-tab]').forEach(t => t.setAttribute('aria-selected', t.dataset.tab === name));
+      if (name === 'code') window.scrollTo(0, 0);
+    }
+    tabs.forEach(t => t.addEventListener('click', (e) => {
+      if (t.dataset.tab === 'code') { e.preventDefault(); history.replaceState(null, '', '#code'); }
+      else { e.preventDefault(); history.replaceState(null, '', location.pathname + location.search); }
+      show();
+    }));
+    window.addEventListener('hashchange', show);
+    show();
+  })();
+</script>
 {% endblock %}

@@ -71,6 +71,9 @@ class ThreeJSRenderer:
     def status(self) -> tuple[bool, str]:
         return playwright_status()
 
+    def import_map(self) -> dict:
+        return import_map(self.version, self.cdn)
+
     def html(self, settings: RenderSettings, scene_url: str, mode: str = "render",
              assets: dict[str, str] | None = None) -> str:
         return harness_html(settings, scene_url, mode, self.version, self.cdn, assets)
