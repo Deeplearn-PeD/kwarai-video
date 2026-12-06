@@ -12,9 +12,9 @@ import logging
 from pathlib import Path
 
 from .codegen import CodeGenerator, CodegenError
-from .models import Engine, Project, Run, RunStatus, Shot, utcnow
+from .models import AssetRole, Engine, Project, Run, RunStatus, Shot, utcnow
 from .payload import build_payload, redact
-from .renderers import Renderer, RenderError, finalize
+from .renderers import Renderer, RenderError, add_soundtrack, finalize
 from .seedance import SeedanceClient, SeedanceError
 from .store import Workspace
 from .uploader import NullUploader, Uploader
@@ -83,7 +83,8 @@ class JobManager:
     def validate(self, project: Project, shot: Shot) -> list[Issue]:
         if shot.engine.is_code:
             return validate_code_shot(project, shot, self.ws.read_scene(project.slug, shot), self.llm_ready,
-                                      self.renderer_status(shot.engine))
+                                      self.renderer_status(shot.engine), self.ws.assets_dir(project.slug),
+                                      vision=bool(self.codegen and self.codegen.vision))
         return validate_shot(project, shot, self.ws.assets_dir(project.slug), self.uploader.available)
 
     def submit(self, slug: str, shot_id: str) -> Run:
@@ -264,9 +265,14 @@ class JobManager:
             if not self.llm_ready:
                 raise CodegenError("the shot has no scene code and the LLM is not configured")
             self._update(slug, run, RunStatus.GENERATING)
-            result = await self.codegen.generate(project, shot, run.render)
+            result = await self.codegen.generate(project, shot, run.render, self.ws.assets_dir(slug))
             code = result.code
             self._save_code(slug, shot.id, code, run.engine)
+
+        assets_dir = self.ws.assets_dir(slug)
+        scene_assets = {a.name: assets_dir / a.file for a in shot.assets if a.role.in_scene}
+        soundtrack = next((assets_dir / a.file for a in shot.assets if a.role == AssetRole.SOUNDTRACK), None)
+        self._update(slug, run, run.status, assets={a.name: a.file for a in shot.assets})
 
         while True:
             code_file = "scene" + run.engine.code_ext
@@ -275,8 +281,10 @@ class JobManager:
             try:
                 async with self._render_sem:
                     self._update(slug, run, RunStatus.RENDERING, log_file="render.log")
-                    frames = await renderer.render_frames(code, run.render, run_dir)
+                    frames = await renderer.render_frames(code, run.render, run_dir, scene_assets)
                     output = await finalize(frames, run.render, run_dir)
+                    if soundtrack is not None:
+                        await add_soundtrack(run_dir, soundtrack, run.render)
                 break
             except RenderError as exc:
                 project = self.ws.load(slug)

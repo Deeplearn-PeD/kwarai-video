@@ -70,12 +70,15 @@ class FakeRenderer:
         self.engine = engine
         self.available = available
         self.rendered: list[str] = []
+        self.assets: list[dict[str, Path]] = []
 
     def status(self) -> tuple[bool, str]:
         return (self.available, "fake renderer" if self.available else "fake renderer offline")
 
-    async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path) -> Path:
+    async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path,
+                            assets: dict[str, Path] | None = None) -> Path:
         self.rendered.append(code)
+        self.assets.append(dict(assets or {}))
         (run_dir / LOG_FILE).write_text("fake render\n", encoding="utf-8")
         if "BROKEN" in code:
             raise RenderError("scene failed", "TypeError: BROKEN is not defined\n    at scene.js:3")
@@ -85,3 +88,42 @@ class FakeRenderer:
         for i in range(min(settings.frame_count, 6)):
             Image.new("RGB", size, (40 * i, 80, 160)).save(frames / f"frame_{i + 1:04d}.png")
         return frames
+
+
+def make_glb(path: Path, scale: float = 1.0, translation=(0.0, 0.0, 0.0)) -> Path:
+    """Write a minimal valid GLB: one triangle mesh in a node with the given scale/translation."""
+    import json
+    import struct
+
+    verts = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 2.0, 0.0)]
+    bin_ = b"".join(struct.pack("<3f", *v) for v in verts)
+    gltf = {
+        "asset": {"version": "2.0"},
+        "scene": 0, "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0, "scale": [scale] * 3, "translation": list(translation)}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                       "min": [0, 0, 0], "max": [1, 2, 0]}],
+        "bufferViews": [{"buffer": 0, "byteLength": len(bin_)}],
+        "buffers": [{"byteLength": len(bin_)}],
+        "animations": [],
+    }
+    js = json.dumps(gltf).encode()
+    js += b" " * (-len(js) % 4)
+    bin_ += b"\0" * (-len(bin_) % 4)
+    body = struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(bin_), 0x004E4942) + bin_
+    path.write_bytes(struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body)
+    return path
+
+
+def make_wav(path: Path, seconds: float = 1.0, rate: int = 8000) -> Path:
+    import math
+    import struct
+    import wave
+
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(i / 10))) for i in range(int(seconds * rate))))
+    return path

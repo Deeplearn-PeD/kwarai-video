@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     llm_max_tokens: int = 32000
     llm_effort: str = "high"  # Claude models only: low | medium | high | xhigh | max
     llm_timeout: float = 600.0
+    # Send reference images to the LLM as images: "auto" = only for Claude models, or "true" / "false"
+    llm_vision: str = "auto"
 
     # Local renderers for code-driven shots
     blender_bin: str = "blender"
@@ -48,6 +50,14 @@ class Settings(BaseSettings):
     s3_secret_access_key: str = ""
     s3_prefix: str = "kwarai-video/"
     s3_url_expiry: int = 6 * 3600
+
+    @property
+    def vision(self) -> bool:
+        if self.llm_vision.lower() in ("true", "1", "yes", "on"):
+            return True
+        if self.llm_vision.lower() in ("false", "0", "no", "off"):
+            return False
+        return self.llm_model.startswith("claude-")
 
     @property
     def workspace(self) -> Path:

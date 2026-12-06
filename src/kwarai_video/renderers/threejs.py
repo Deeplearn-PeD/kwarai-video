@@ -10,6 +10,7 @@ import base64
 import json
 import shutil
 from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit
 
 from ..models import Engine, RenderSettings
 from . import LOG_FILE, RenderError
@@ -24,10 +25,12 @@ def import_map(version: str, cdn: str) -> dict:
     return {"imports": {"three": f"{base}/build/three.module.js", "three/addons/": f"{base}/examples/jsm/"}}
 
 
-def harness_html(settings: RenderSettings, scene_url: str, mode: str, version: str, cdn: str) -> str:
+def harness_html(settings: RenderSettings, scene_url: str, mode: str, version: str, cdn: str,
+                 assets: dict[str, str] | None = None) -> str:
+    """The harness page. `assets` maps asset names to the URLs the scene code loads them from."""
     width, height = settings.size
     cfg = {"mode": mode, "width": width, "height": height, "fps": settings.fps, "duration": settings.duration,
-           "frames": settings.frame_count, "seed": settings.seed, "sceneUrl": scene_url}
+           "frames": settings.frame_count, "seed": settings.seed, "sceneUrl": scene_url, "assets": assets or {}}
     # json.dumps output is safe inside <script> once '</' is escaped
     dump = lambda v: json.dumps(v).replace("</", "<\\/")  # noqa: E731
     html = HARNESS.read_text(encoding="utf-8")
@@ -45,6 +48,18 @@ def playwright_status() -> tuple[bool, str]:
     return True, "Playwright Chromium"
 
 
+def _asset_file(url: str, assets: dict[str, Path]) -> Path | None:
+    """Map ORIGIN/assets/<name>/<file> to the asset, or to a sibling file next to it (for .gltf dependencies)."""
+    parts = urlsplit(url).path.split("/")
+    if len(parts) < 4 or parts[1] != "assets" or parts[2] not in assets:
+        return None
+    base = assets[parts[2]]
+    target = (base.parent / unquote("/".join(parts[3:]))).resolve()
+    if base.parent.resolve() not in target.parents or not target.is_file():
+        return None
+    return target
+
+
 class ThreeJSRenderer:
     engine = Engine.THREEJS
 
@@ -56,10 +71,12 @@ class ThreeJSRenderer:
     def status(self) -> tuple[bool, str]:
         return playwright_status()
 
-    def html(self, settings: RenderSettings, scene_url: str, mode: str = "render") -> str:
-        return harness_html(settings, scene_url, mode, self.version, self.cdn)
+    def html(self, settings: RenderSettings, scene_url: str, mode: str = "render",
+             assets: dict[str, str] | None = None) -> str:
+        return harness_html(settings, scene_url, mode, self.version, self.cdn, assets)
 
-    async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path) -> Path:
+    async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path,
+                            assets: dict[str, Path] | None = None) -> Path:
         try:
             from playwright.async_api import Error as PlaywrightError
             from playwright.async_api import async_playwright
@@ -69,7 +86,11 @@ class ThreeJSRenderer:
         shutil.rmtree(frames, ignore_errors=True)
         frames.mkdir(parents=True)
         (run_dir / "scene.js").write_text(code, encoding="utf-8")
-        page_html = self.html(settings, f"{ORIGIN}/scene.js")
+        assets = assets or {}
+        # Each asset is served under its own folder, so a .gltf's relative buffer/texture URIs resolve to
+        # sibling files of the asset (looked up in the same directory).
+        asset_urls = {name: f"{ORIGIN}/assets/{name}/{quote(path.name)}" for name, path in assets.items()}
+        page_html = self.html(settings, f"{ORIGIN}/scene.js", assets=asset_urls)
         log_lines: list[str] = []
         log_path = run_dir / LOG_FILE
 
@@ -83,6 +104,8 @@ class ThreeJSRenderer:
                 await route.fulfill(body=page_html, content_type="text/html")
             elif url == f"{ORIGIN}/scene.js":
                 await route.fulfill(body=code, content_type="text/javascript")
+            elif (path := _asset_file(url, assets)) is not None:
+                await route.fulfill(path=str(path))
             else:
                 await route.fulfill(status=404, body="not found")
 

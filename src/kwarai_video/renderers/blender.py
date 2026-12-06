@@ -39,7 +39,8 @@ class BlenderRenderer:
         version = blender_version(self.binary)
         return (True, f"Blender {version}") if version else (False, f"'{self.binary}' not found on PATH")
 
-    async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path) -> Path:
+    async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path,
+                            assets: dict[str, Path] | None = None) -> Path:
         ok, detail = self.status()
         if not ok:
             raise RenderError(f"Blender is not available: {detail}")
@@ -54,7 +55,8 @@ class BlenderRenderer:
             "frames_dir": str(frames),
             "kw": {"width": width, "height": height, "fps": settings.fps, "frame_start": 1,
                    "frame_end": settings.frame_count, "duration": settings.duration, "seed": settings.seed,
-                   "engine": settings.blender_engine.value, "samples": settings.samples},
+                   "engine": settings.blender_engine.value, "samples": settings.samples,
+                   "assets": {name: str(path.resolve()) for name, path in (assets or {}).items()}},
         }
         job_file = run_dir / "job.json"
         job_file.write_text(json.dumps(job, indent=2), encoding="utf-8")

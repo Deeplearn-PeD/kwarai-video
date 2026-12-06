@@ -48,7 +48,7 @@ try {
   const mod = await import(CFG.sceneUrl);
   if (typeof mod.default !== 'function') throw new Error('the scene module has no default export function');
   const ctx = { THREE, renderer, width: CFG.width, height: CFG.height, fps: CFG.fps, duration: CFG.duration,
-                seed: CFG.seed, random: mulberry32(CFG.seed) };
+                seed: CFG.seed, random: mulberry32(CFG.seed), assets: CFG.assets || {} };
   const result = await mod.default(ctx);
   if (!result || !result.scene || !result.camera) throw new Error('createScene must return { scene, camera, update }');
   const update = typeof result.update === 'function' ? result.update : () => {};

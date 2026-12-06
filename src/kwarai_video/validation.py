@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .media import MediaInfo, probe
-from .models import MediaKind, MediaRef, MediaSource, Project, Role, Shot, ShotMode
+from .models import AssetRole, Engine, MediaKind, MediaRef, MediaSource, Project, Role, Shot, ShotMode
 
 MB = 1024 * 1024
 
@@ -212,9 +212,30 @@ def validate_code_shot(
     code: str,
     llm_ready: bool,
     renderer_status: tuple[bool, str],
+    assets_dir: Path | None = None,
+    vision: bool = False,
 ) -> list[Issue]:
     """Checks for shots rendered from LLM-written code (Blender / Three.js)."""
+    from .assets import fits
+
     issues: list[Issue] = []
+    names = [a.name for a in shot.assets]
+    for a in shot.assets:
+        if assets_dir is not None and not (assets_dir / a.file).is_file():
+            issues.append(Issue("error", f"Asset {a.name}: file {a.file} is missing from assets/"))
+        if not fits(a.role, a.file):
+            issues.append(Issue("error", f"Asset {a.name}: a {Path(a.file).suffix} file cannot be a {a.role.value}"))
+        if not a.name or names.count(a.name) > 1:
+            issues.append(Issue("error", f"Asset names must be unique and non-empty ({a.name or 'empty'})"))
+        if a.role == AssetRole.MODEL and a.file.lower().endswith(".gltf") and "external buffers" in a.info:
+            issues.append(Issue("warning", f"Asset {a.name}: .gltf with external files; .glb is safer"))
+        if a.role == AssetRole.MODEL and "Draco" in a.info and shot.engine == Engine.THREEJS:
+            issues.append(Issue("warning", f"Asset {a.name}: Draco-compressed glTF needs a DRACOLoader setup"))
+        if a.role == AssetRole.REFERENCE and not vision and not a.note.strip():
+            issues.append(Issue("warning", f"Reference {a.name}: this LLM is not sent images; "
+                                           "describe what it shows in its note"))
+    if sum(a.role == AssetRole.SOUNDTRACK for a in shot.assets) > 1:
+        issues.append(Issue("error", "Only one soundtrack per shot"))
     try:
         shot.render.merged(project.default_render)
     except ValueError as exc:

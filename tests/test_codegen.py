@@ -127,3 +127,59 @@ async def test_http_errors_become_codegen_errors():
 def test_ready_requires_key_for_custom_endpoint():
     assert not AnthropicCompatibleLLM("", "https://api.minimax.io/anthropic", "MiniMax-M4").ready
     assert AnthropicCompatibleLLM("k", "https://api.minimax.io/anthropic", "MiniMax-M4").ready
+
+
+def _asset_shot(engine=Engine.THREEJS):
+    from kwarai_video.models import AssetRole, SceneAsset
+
+    return Shot(engine=engine, prompt="the robot waves", assets=[
+        SceneAsset(role=AssetRole.MODEL, file="robot.glb", name="robot", note="hero, faces +Z",
+                   info="glTF, 1 mesh(es); size (1, 2, 1), center (0, 1, 0), Y-up"),
+        SceneAsset(role=AssetRole.REFERENCE, file="sketch.png", name="sketch", note="the framing I want"),
+        SceneAsset(role=AssetRole.SOUNDTRACK, file="beat.wav", name="beat", info="audio, 4.0 s"),
+    ])
+
+
+def test_brief_and_system_prompt_list_assets():
+    from kwarai_video.codegen import BLENDER_ASSETS, CodeGenerator
+
+    from .fakes import FakeLLM
+
+    shot = _asset_shot()
+    text = brief(Project(name="P"), shot, RenderSettings())
+    assert "- model: `robot` (robot.glb; glTF, 1 mesh(es); size (1, 2, 1)" in text and "hero, faces +Z" in text
+    assert "you cannot see them" in text and "`sketch`" in text and "Soundtrack" in text and "`beat`" in text
+    assert "attached as images" in brief(Project(name="P"), shot, RenderSettings(), vision=True)
+
+    gen = CodeGenerator(FakeLLM())
+    assert "GLTFLoader" in gen.system(Engine.THREEJS, shot) and "mixer.setTime(t)" in gen.system(Engine.THREEJS, shot)
+    assert BLENDER_ASSETS in gen.system(Engine.BLENDER, _asset_shot(Engine.BLENDER))
+    assert "GLTFLoader" not in gen.system(Engine.THREEJS, Shot(engine=Engine.THREEJS))
+
+
+async def test_reference_images_sent_only_with_vision(tmp_path):
+    from PIL import Image
+
+    from kwarai_video.codegen import CodeGenerator
+
+    from .fakes import FakeLLM
+
+    Image.new("RGB", (3000, 1500), (255, 0, 0)).save(tmp_path / "sketch.png")
+    shot = _asset_shot()
+    llm = FakeLLM(fenced(GOOD_JS), fenced(GOOD_JS))
+    await CodeGenerator(llm, vision=True).generate(Project(name="P"), shot, RenderSettings(), tmp_path)
+    content = llm.calls[0][1][0]["content"]
+    assert content[0] == {"type": "text", "text": "Reference image `sketch`:"}
+    assert content[1]["type"] == "image" and content[1]["source"]["media_type"] == "image/jpeg"
+    assert content[-1]["type"] == "text" and "the robot waves" in content[-1]["text"]
+
+    await CodeGenerator(llm, vision=False).generate(Project(name="P"), shot, RenderSettings(), tmp_path)
+    assert isinstance(llm.calls[1][1][0]["content"], str)
+
+
+def test_vision_setting():
+    from kwarai_video.config import Settings
+
+    assert not Settings(_env_file=None).vision  # MiniMax default: no images unless enabled
+    assert Settings(_env_file=None, llm_model="claude-opus-5-5").vision
+    assert Settings(_env_file=None, llm_vision="true").vision

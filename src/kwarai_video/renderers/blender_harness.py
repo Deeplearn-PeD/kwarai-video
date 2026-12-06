@@ -55,7 +55,7 @@ random.seed(kw["seed"])
 with open(job["script"], encoding="utf-8") as fh:
     source = fh.read()
 try:
-    exec(compile(source, "scene.py", "exec"), {"__name__": "__main__", "bpy": bpy, "KW": dict(kw)})
+    exec(compile(source, "scene.py", "exec"), {"__name__": "__main__", "bpy": bpy, "KW": dict(kw, assets=dict(kw["assets"]))})
 except Exception:
     print("KWARAI: the scene script raised an exception:", file=sys.stderr)
     traceback.print_exc()
