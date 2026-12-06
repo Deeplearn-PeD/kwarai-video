@@ -1,4 +1,8 @@
-"""Domain model: projects, shots, media references, output parameters and runs."""
+"""Domain model: projects, shots, media references, output parameters and runs.
+
+A shot is produced by one of several engines: Seedance (generative video on BytePlus ModelArk), or an LLM that
+writes code for a 3D animation which is rendered locally with Blender or Three.js.
+"""
 
 from __future__ import annotations
 
@@ -16,6 +20,27 @@ def new_id() -> str:
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class Engine(StrEnum):
+    SEEDANCE = "seedance"  # generative video model (BytePlus ModelArk)
+    BLENDER = "blender"  # LLM-written bpy script, rendered with Blender in background mode
+    THREEJS = "threejs"  # LLM-written Three.js module, rendered frame by frame in headless Chromium
+
+    @property
+    def is_code(self) -> bool:
+        return self != Engine.SEEDANCE
+
+    @property
+    def code_ext(self) -> str:
+        return {Engine.BLENDER: ".py", Engine.THREEJS: ".js"}.get(self, "")
+
+
+ENGINE_LABELS = {
+    Engine.SEEDANCE: "Seedance 2.0 (generative video)",
+    Engine.BLENDER: "Blender (LLM-generated Python)",
+    Engine.THREEJS: "Three.js (LLM-generated JavaScript)",
+}
 
 
 class ModelVariant(StrEnum):
@@ -80,6 +105,74 @@ class ParamOverrides(BaseModel):
         return OutputParams.model_validate(data)
 
 
+class BlenderEngine(StrEnum):
+    EEVEE = "eevee"
+    CYCLES = "cycles"
+    WORKBENCH = "workbench"
+
+
+RENDER_RATIOS = [r for r in RATIOS if r != "adaptive"]
+SHORT_SIDE = {"480p": 480, "720p": 720, "1080p": 1080, "4k": 2160}
+
+
+class RenderSettings(BaseModel):
+    """Output settings for locally rendered (code-driven) shots."""
+
+    resolution: str = "720p"
+    ratio: str = "16:9"
+    duration: float = 5.0  # seconds
+    fps: int = 24
+    seed: int = 0  # passed to the generated code for deterministic randomness
+    blender_engine: BlenderEngine = BlenderEngine.EEVEE
+    samples: int = 32  # Eevee/Cycles render samples
+
+    @model_validator(mode="after")
+    def _check(self) -> "RenderSettings":
+        if self.resolution not in SHORT_SIDE:
+            raise ValueError(f"resolution must be one of {list(SHORT_SIDE)}")
+        if self.ratio not in RENDER_RATIOS:
+            raise ValueError(f"ratio must be one of {RENDER_RATIOS}")
+        if not 0.5 <= self.duration <= 120:
+            raise ValueError("render duration must be between 0.5 and 120 seconds")
+        if not 1 <= self.fps <= 60:
+            raise ValueError("fps must be between 1 and 60")
+        if not 1 <= self.samples <= 4096:
+            raise ValueError("samples must be between 1 and 4096")
+        if not 0 <= self.seed <= 2_147_483_647:
+            raise ValueError("render seed must be in [0, 2147483647]")
+        return self
+
+    @property
+    def size(self) -> tuple[int, int]:
+        """(width, height) in pixels; the resolution names the short side, both sides are even."""
+        a, b = (int(x) for x in self.ratio.split(":"))
+        short = SHORT_SIDE[self.resolution]
+        long = short * max(a, b) / min(a, b)
+        even = lambda v: int(round(v / 2)) * 2  # noqa: E731
+        return (even(long), short) if a >= b else (short, even(long))
+
+    @property
+    def frame_count(self) -> int:
+        return max(1, round(self.duration * self.fps))
+
+
+class RenderOverrides(BaseModel):
+    """Per-shot render overrides; None means 'inherit from project defaults'."""
+
+    resolution: str | None = None
+    ratio: str | None = None
+    duration: float | None = None
+    fps: int | None = None
+    seed: int | None = None
+    blender_engine: BlenderEngine | None = None
+    samples: int | None = None
+
+    def merged(self, defaults: RenderSettings) -> RenderSettings:
+        data = defaults.model_dump()
+        data.update(self.model_dump(exclude_none=True))
+        return RenderSettings.model_validate(data)
+
+
 class MediaKind(StrEnum):
     IMAGE = "image"
     VIDEO = "video"
@@ -133,10 +226,13 @@ class Shot(BaseModel):
     title: str = "Untitled shot"
     script_text: str = ""
     prompt: str = ""
+    engine: Engine = Engine.SEEDANCE
     mode: ShotMode = ShotMode.TEXT
     media: list[MediaRef] = Field(default_factory=list)
     params: ParamOverrides = Field(default_factory=ParamOverrides)
     continue_from_previous: bool = False
+    render: RenderOverrides = Field(default_factory=RenderOverrides)  # code engines only
+    auto_repair: bool = True  # code engines: send render errors back to the LLM for a fix
     selected_run: str | None = None
     notes: str = ""
 
@@ -147,6 +243,9 @@ class Project(BaseModel):
     description: str = ""
     script: str = ""
     default_params: OutputParams = Field(default_factory=OutputParams)
+    default_render: RenderSettings = Field(default_factory=RenderSettings)
+    default_engine: Engine = Engine.SEEDANCE
+    style: str = ""  # visual style notes shared with the LLM for every code-driven shot
     shots: list[Shot] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utcnow)
 
@@ -169,6 +268,9 @@ class Project(BaseModel):
 
 class RunStatus(StrEnum):
     PENDING = "pending"  # created locally, not yet submitted (e.g. waiting on previous shot)
+    GENERATING = "generating"  # code engines: the LLM is writing the scene code
+    RENDERING = "rendering"  # code engines: Blender / Chromium is rendering frames
+    REPAIRING = "repairing"  # code engines: the LLM is fixing code after a failed render
     SUBMITTING = "submitting"
     QUEUED = "queued"
     RUNNING = "running"
@@ -186,14 +288,19 @@ class RunStatus(StrEnum):
 class Run(BaseModel):
     id: str = Field(default_factory=lambda: utcnow().strftime("%Y%m%d-%H%M%S-") + new_id()[:4])
     shot_id: str
+    engine: Engine = Engine.SEEDANCE
     status: RunStatus = RunStatus.PENDING
     task_id: str | None = None
-    params: OutputParams
+    params: OutputParams | None = None  # Seedance runs
+    render: RenderSettings | None = None  # code-engine runs
     prompt: str = ""
     request: dict[str, Any] | None = None  # payload snapshot (data URIs truncated)
     error: str | None = None
     video_file: str | None = None
     last_frame_file: str | None = None
+    code_file: str | None = None  # snapshot of the scene code that was rendered
+    log_file: str | None = None  # renderer output
+    attempts: int = 0  # LLM repair rounds used
     seed: int | None = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)

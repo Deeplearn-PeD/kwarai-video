@@ -1,0 +1,86 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>kwarai three.js harness</title>
+<script type="importmap">__IMPORT_MAP__</script>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; overflow: hidden; }
+  canvas { display: block; }
+  body.live { display: flex; align-items: center; justify-content: center; }
+  body.live canvas { max-width: 100%; max-height: 100%; width: auto !important; height: auto !important; }
+  #err { position: fixed; inset: 0; margin: 0; padding: 1rem; color: #ff8a80; background: #1a1a1a;
+         font: 12px/1.4 monospace; white-space: pre-wrap; overflow: auto; display: none; }
+  #clock { position: fixed; left: 8px; bottom: 6px; color: #aaa; font: 11px monospace; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<pre id="err"></pre>
+<script type="module">
+const CFG = __CONFIG__;
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function fail(e) {
+  const msg = (e && (e.stack || e.message)) ? `${e.message}\n${e.stack || ''}` : String(e);
+  window.kwError = msg;
+  const box = document.getElementById('err');
+  box.textContent = 'Scene error:\n' + msg;
+  box.style.display = 'block';
+}
+window.addEventListener('error', (ev) => fail(ev.error || ev.message));
+window.addEventListener('unhandledrejection', (ev) => fail(ev.reason));
+
+try {
+  const THREE = await import('three');
+  const canvas = document.getElementById('c');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(CFG.width, CFG.height, CFG.mode !== 'live');
+  const mod = await import(CFG.sceneUrl);
+  if (typeof mod.default !== 'function') throw new Error('the scene module has no default export function');
+  const ctx = { THREE, renderer, width: CFG.width, height: CFG.height, fps: CFG.fps, duration: CFG.duration,
+                seed: CFG.seed, random: mulberry32(CFG.seed) };
+  const result = await mod.default(ctx);
+  if (!result || !result.scene || !result.camera) throw new Error('createScene must return { scene, camera, update }');
+  const update = typeof result.update === 'function' ? result.update : () => {};
+  const dt = 1 / CFG.fps;
+
+  window.kwFrame = (i) => {
+    const t = i / CFG.fps;
+    update(t, dt, i);
+    renderer.render(result.scene, result.camera);
+    if (window.kwError) throw new Error(window.kwError);
+    return canvas.toDataURL('image/png');
+  };
+
+  if (CFG.mode === 'live') {
+    document.body.classList.add('live');
+    const clock = document.createElement('div'); clock.id = 'clock'; document.body.appendChild(clock);
+    const start = performance.now();
+    const loop = () => {
+      if (window.kwError) return;
+      const t = ((performance.now() - start) / 1000) % CFG.duration;
+      const frame = Math.floor(t * CFG.fps);
+      try { update(frame / CFG.fps, dt, frame); renderer.render(result.scene, result.camera); }
+      catch (e) { fail(e); return; }
+      clock.textContent = `${t.toFixed(2)} / ${CFG.duration}s`;
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+  window.kwReady = true;
+} catch (e) {
+  fail(e);
+}
+</script>
+</body>
+</html>

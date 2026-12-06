@@ -32,3 +32,28 @@ def test_overrides_merge():
 def test_override_conflict_detected():
     with pytest.raises(ValueError):
         ParamOverrides(model=ModelVariant.FAST).merged(OutputParams(resolution="1080p"))
+
+
+def test_render_settings_size_and_frames():
+    import pytest
+
+    from kwarai_video.models import RenderOverrides, RenderSettings
+
+    assert RenderSettings().size == (1280, 720)
+    assert RenderSettings(resolution="480p").size == (854, 480)
+    assert RenderSettings(ratio="9:16", resolution="1080p").size == (1080, 1920)
+    assert RenderSettings(ratio="21:9").size == (1680, 720)
+    assert RenderSettings(duration=2.5, fps=30).frame_count == 75
+    merged = RenderOverrides(fps=60).merged(RenderSettings(duration=3))
+    assert merged.fps == 60 and merged.duration == 3
+    for bad in ({"ratio": "adaptive"}, {"fps": 0}, {"duration": 500}, {"resolution": "8k"}):
+        with pytest.raises(ValueError):
+            RenderSettings(**bad)
+
+
+def test_old_runs_and_shots_still_load():
+    from kwarai_video.models import Engine, Run, Shot
+
+    run = Run.model_validate({"shot_id": "s", "params": {"model": "dreamina-seedance-2-0-260128"}})
+    assert run.engine == Engine.SEEDANCE and run.render is None
+    assert Shot.model_validate({"title": "x"}).engine == Engine.SEEDANCE

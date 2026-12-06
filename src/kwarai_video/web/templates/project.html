@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_params.html" import params_fields %}
+{% from "_render.html" import render_fields %}
 {% block title %}{{ project.name }} · kwarai-video{% endblock %}
 {% block crumbs %}<small><a href="/">Projects</a> › {{ project.name }}</small>{% endblock %}
 {% block content %}
@@ -24,9 +25,20 @@
 </details>
 
 <details>
-  <summary><strong>Default output parameters</strong></summary>
+  <summary><strong>Defaults</strong> <small class="muted">(engine for new shots, Seedance parameters, 3D render settings)</small></summary>
   <form method="post" action="/p/{{ project.slug }}/defaults">
+    <label>Engine for new shots
+      <select name="default_engine">
+        {% for e in Engine %}<option value="{{ e.value }}" {{ 'selected' if project.default_engine == e }}>{{ ENGINE_LABELS[e] }}</option>{% endfor %}
+      </select>
+    </label>
+    <h6>Seedance output parameters</h6>
     {{ params_fields(project.default_params) }}
+    <h6>3D render settings <small class="muted">(Blender / Three.js shots)</small></h6>
+    {{ render_fields(project.default_render, effective=project.default_render) }}
+    <label>Visual style <small class="muted">(shared with the LLM for every Blender / Three.js shot, to keep shots consistent)</small>
+      <textarea name="style" rows="3" placeholder="e.g. low-poly, pastel palette, soft studio lighting, slow cinematic camera moves">{{ project.style }}</textarea>
+    </label>
     <button type="submit">Save defaults</button>
   </form>
 </details>
@@ -36,7 +48,7 @@
     <h3>Shots ({{ project.shots|length }})</h3>
     <div class="row">
       <form method="post" action="/p/{{ project.slug }}/generate-all"
-            onsubmit="return confirm('Generate every shot that has no take yet? This uses API credits.')">
+            onsubmit="return confirm('Generate or render every shot that has no take yet? Seedance shots use API credits; code shots without code are written by the LLM first.')">
         <button class="secondary">Generate all pending</button>
       </form>
       <form method="post" action="/p/{{ project.slug }}/shots"><button>+ Add shot</button></form>
@@ -56,9 +68,12 @@
       <h4><span class="muted">#{{ loop.index }}</span> <a href="/p/{{ project.slug }}/shots/{{ shot.id }}">{{ shot.title }}</a></h4>
       <p class="clamp">{{ shot.prompt or shot.script_text or '—' }}</p>
       <small>
+        <span class="badge eng-{{ shot.engine.value }}">{{ shot.engine.value }}</span>
+        {% if not shot.engine.is_code %}
         <span class="badge">{{ MODE_LABELS[shot.mode] }}</span>
         {% if shot.media %}<span class="badge">{{ shot.media|length }} media</span>{% endif %}
         {% if shot.continue_from_previous %}<span class="badge">↳ continues previous</span>{% endif %}
+        {% endif %}
         {% if s.active %}<span class="badge st-running">{{ s.active|length }} rendering</span>{% endif %}
         {% if s.last and s.last.status == RunStatus.FAILED %}<span class="badge st-failed">last run failed</span>{% endif %}
         <span class="muted">{{ s.runs }} run(s)</span>

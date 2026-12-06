@@ -1,4 +1,4 @@
-"""FastAPI web UI for editing projects and driving Seedance generations."""
+"""FastAPI web UI for editing projects and driving Seedance generations and code-driven 3D renders."""
 
 from __future__ import annotations
 
@@ -12,31 +12,37 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 
+from ..codegen import AnthropicCompatibleLLM, CodeGenerator, CodegenError, brief, system_prompt
 from ..config import Settings, get_settings
 from ..jobs import JobManager, ValidationFailed, chosen_run
 from ..media import kind_for_path
 from ..models import (
-    MODE_LABELS, MODEL_LABELS, RATIOS, RESOLUTIONS, MediaKind, MediaRef, MediaSource, ModelVariant, OutputParams,
-    ParamOverrides, Role, RunStatus, Shot, ShotMode, new_id,
+    ENGINE_LABELS, MODE_LABELS, MODEL_LABELS, RATIOS, RENDER_RATIOS, RESOLUTIONS, SHORT_SIDE, BlenderEngine, Engine,
+    MediaKind, MediaRef, MediaSource, ModelVariant, OutputParams, ParamOverrides, RenderOverrides, RenderSettings,
+    Role, RunStatus, Shot, ShotMode, new_id,
 )
 from ..payload import PayloadError, build_payload, prompt_labels, redact
+from ..renderers import Renderer
+from ..renderers.blender import BlenderRenderer, blender_version
+from ..renderers.threejs import ThreeJSRenderer
 from ..seedance import SeedanceClient
 from ..stitch import StitchError, stitch_project
 from ..store import Workspace
 from ..uploader import NullUploader, make_uploader
-from ..validation import default_role, normalize_roles, validate_shot
+from ..validation import default_role, normalize_roles
 
 HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals.update(
     MODE_LABELS=MODE_LABELS, MODEL_LABELS=MODEL_LABELS, RATIOS=RATIOS, RESOLUTIONS=RESOLUTIONS,
     ModelVariant=ModelVariant, ShotMode=ShotMode, Role=Role, MediaKind=MediaKind, MediaSource=MediaSource,
-    RunStatus=RunStatus, quote=quote,
+    RunStatus=RunStatus, quote=quote, Engine=Engine, ENGINE_LABELS=ENGINE_LABELS, RENDER_RATIOS=RENDER_RATIOS,
+    RENDER_RESOLUTIONS=list(SHORT_SIDE), BlenderEngine=BlenderEngine,
 )
 
 ROLE_LABELS = {
@@ -46,7 +52,8 @@ ROLE_LABELS = {
 templates.env.globals["ROLE_LABELS"] = ROLE_LABELS
 
 
-def create_app(settings: Settings | None = None, client: SeedanceClient | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, client: SeedanceClient | None = None,
+               codegen: CodeGenerator | None = None, renderers: dict[Engine, Renderer] | None = None) -> FastAPI:
     settings = settings or get_settings()
     ws = Workspace(settings.workspace)
     try:
@@ -55,7 +62,20 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
     except RuntimeError as exc:
         uploader, uploader_error = NullUploader(), str(exc)
     client = client or SeedanceClient(settings.ark_api_key, settings.ark_base_url)
-    jobs = JobManager(ws, client, uploader, settings.max_concurrency, settings.poll_interval)
+    threejs = ThreeJSRenderer(settings.threejs_version, settings.threejs_cdn, settings.render_timeout)
+    renderers = renderers or {
+        Engine.BLENDER: BlenderRenderer(settings.blender_bin, settings.render_timeout),
+        Engine.THREEJS: threejs,
+    }
+    codegen = codegen or CodeGenerator(
+        AnthropicCompatibleLLM(settings.llm_api_key, settings.llm_base_url, settings.llm_model,
+                               settings.llm_max_tokens, settings.llm_effort, settings.llm_timeout),
+        threejs_version=settings.threejs_version,
+        blender_version=blender_version(settings.blender_bin) or "4.2+",
+    )
+    jobs = JobManager(ws, client, uploader, settings.max_concurrency, settings.poll_interval,
+                      codegen=codegen, renderers=renderers, render_concurrency=settings.render_concurrency,
+                      max_repairs=settings.max_repairs)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -63,6 +83,7 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         yield
         await jobs.stop()
         await client.aclose()
+        await codegen.aclose()
 
     app = FastAPI(title="kwarai-video", lifespan=lifespan)
     app.state.ws, app.state.jobs, app.state.settings = ws, jobs, settings
@@ -74,6 +95,9 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         "uploader_error": uploader_error,
         "ffmpeg": shutil.which("ffmpeg") is not None,
         "workspace": str(ws.root),
+        "llm": codegen.ready,
+        "llm_model": settings.llm_model,
+        "renderers": {e.value: jobs.renderer_status(e) for e in Engine if e.is_code},
     }
 
     def render(request: Request, name: str, **ctx):
@@ -82,11 +106,12 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         return templates.TemplateResponse(request, name, {"status": status, **ctx})
 
     def back(url: str, msg: str | None = None, err: str | None = None) -> RedirectResponse:
+        url, hash_, fragment = url.partition("#")  # the query string must come before the #fragment
         if msg:
             url += ("&" if "?" in url else "?") + "msg=" + quote(msg)
         if err:
             url += ("&" if "?" in url else "?") + "err=" + quote(err)
-        return RedirectResponse(url, status_code=303)
+        return RedirectResponse(url + hash_ + fragment, status_code=303)
 
     def load(slug: str):
         try:
@@ -148,11 +173,18 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         project = load(slug)
         form = await request.form()
         try:
-            project.default_params = OutputParams.model_validate(_params_from_form(form, inherit=False))
-        except ValidationError as exc:
+            if _has_params(form):
+                project.default_params = OutputParams.model_validate(_params_from_form(form, inherit=False))
+            if _has_render(form):
+                project.default_render = RenderSettings.model_validate(_render_from_form(form))
+            if "default_engine" in form:
+                project.default_engine = Engine(str(form["default_engine"]))
+            if "style" in form:
+                project.style = str(form["style"])
+        except (ValidationError, ValueError) as exc:
             return back(f"/p/{slug}", err=_first_error(exc))
         ws.save(project)
-        return back(f"/p/{slug}", msg="Default output parameters saved")
+        return back(f"/p/{slug}", msg="Defaults saved")
 
     @app.post("/p/{slug}/split")
     def split_script(slug: str, script: Annotated[str | None, Form()] = None):
@@ -163,7 +195,7 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         if not parts:
             return back(f"/p/{slug}", err="The script is empty")
         for title, text in parts:
-            project.shots.append(Shot(title=title, script_text=text, prompt=text))
+            project.shots.append(Shot(title=title, script_text=text, prompt=text, engine=project.default_engine))
         ws.save(project)
         return back(f"/p/{slug}", msg=f"Added {len(parts)} shots from the script")
 
@@ -188,7 +220,7 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
     @app.post("/p/{slug}/shots")
     def add_shot(slug: str):
         project = load(slug)
-        shot = Shot(title=f"Shot {len(project.shots) + 1}")
+        shot = Shot(title=f"Shot {len(project.shots) + 1}", engine=project.default_engine)
         project.shots.append(shot)
         ws.save(project)
         return back(shot_url(slug, shot.id))
@@ -213,6 +245,7 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
             m.id = new_id()
         project.shots.insert(project.shot_index(shot_id) + 1, copy)
         ws.save(project)
+        ws.copy_scenes(slug, shot_id, copy.id)
         return back(shot_url(slug, copy.id), msg="Shot duplicated")
 
     @app.post("/p/{slug}/shots/{shot_id}/delete")
@@ -221,6 +254,7 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         project.shots = [s for s in project.shots if s.id != shot_id]
         ws.save(project)
         shutil.rmtree(ws.renders_dir(slug) / shot_id, ignore_errors=True)
+        ws.delete_scenes(slug, shot_id)
         return back(f"/p/{slug}#shots", msg="Shot deleted")
 
     @app.get("/p/{slug}/shots/{shot_id}", response_class=HTMLResponse)
@@ -228,8 +262,10 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         project = load(slug)
         shot = get_shot(project, shot_id)
         idx = project.shot_index(shot_id)
-        return render(request, "shot.html", project=project, shot=shot, idx=idx,
-                      labels=prompt_labels(shot), effective=_safe_merge(shot, project))
+        code = ws.read_scene(slug, shot) if shot.engine.is_code else ""
+        return render(request, "shot.html", project=project, shot=shot, idx=idx, code=code,
+                      labels=prompt_labels(shot), effective=_safe_merge(shot, project),
+                      effective_render=_safe_render(shot, project))
 
     @app.post("/p/{slug}/shots/{shot_id}")
     async def save_shot(request: Request, slug: str, shot_id: str):
@@ -241,17 +277,32 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         shot.prompt = str(form.get("prompt", ""))
         shot.notes = str(form.get("notes", ""))
         shot.continue_from_previous = form.get("continue_from_previous") == "on"
+        if "auto_repair_present" in form:
+            shot.auto_repair = form.get("auto_repair") == "on"
         new_mode = ShotMode(str(form.get("mode", shot.mode)))
         if new_mode != shot.mode:
             shot.mode = new_mode
             normalize_roles(shot)
         try:
-            overrides = ParamOverrides.model_validate(_params_from_form(form, inherit=True))
-            overrides.merged(project.default_params)
+            # Only the sections shown for the shot's engine are in the form; leave the others untouched.
+            if _has_params(form):
+                overrides = ParamOverrides.model_validate(_params_from_form(form, inherit=True))
+                overrides.merged(project.default_params)
+                shot.params = overrides
+            if _has_render(form):
+                render_overrides = RenderOverrides.model_validate(_render_from_form(form))
+                render_overrides.merged(project.default_render)
+                shot.render = render_overrides
         except (ValidationError, ValueError) as exc:
             ws.save(project)
             return back(shot_url(slug, shot_id), err=_first_error(exc))
-        shot.params = overrides
+        if "code" in form and shot.engine.is_code:
+            ws.write_scene(slug, shot, str(form["code"]).replace("\r\n", "\n"))
+        new_engine = Engine(str(form.get("engine", shot.engine)))
+        if new_engine != shot.engine:
+            shot.engine = new_engine
+            ws.save(project)
+            return back(shot_url(slug, shot_id), msg=f"Shot saved; engine switched to {ENGINE_LABELS[new_engine]}")
         ws.save(project)
         return back(shot_url(slug, shot_id), msg="Shot saved")
 
@@ -259,7 +310,15 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
     def shot_preview(request: Request, slug: str, shot_id: str):
         project = load(slug)
         shot = get_shot(project, shot_id)
-        issues = validate_shot(project, shot, ws.assets_dir(slug), uploader.available)
+        issues = jobs.validate(project, shot)
+        if shot.engine.is_code:
+            settings_ = _safe_render(shot, project)
+            prompt = None
+            if settings_:
+                prompt = f"SYSTEM:\n{system_prompt(shot.engine, codegen.threejs_version, codegen.blender_version)}"
+                prompt += f"\n\nUSER:\n{brief(project, shot, settings_)}"
+            return render(request, "_preview.html", issues=issues, payload=prompt, payload_error=None,
+                          payload_label="LLM prompt")
         payload, payload_error = None, None
         try:
             frame = "<previous shot's last frame>" if shot.continue_from_previous else None
@@ -335,6 +394,61 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         shot.media = [m for m in shot.media if m.id != media_id]
         ws.save(project)
         return back(shot_url(slug, shot_id) + "#media")
+
+    # ----- scene code (code-driven engines) -----------------------------------------------
+    def code_shot(slug: str, shot_id: str):
+        project = load(slug)
+        shot = get_shot(project, shot_id)
+        if not shot.engine.is_code:
+            raise HTTPException(400, "this shot uses Seedance, not generated code")
+        return project, shot
+
+    @app.post("/p/{slug}/shots/{shot_id}/code/generate")
+    async def generate_code(slug: str, shot_id: str, feedback: Annotated[str, Form()] = ""):
+        project, shot = code_shot(slug, shot_id)
+        settings_ = _safe_render(shot, project)
+        if settings_ is None:
+            return back(shot_url(slug, shot_id) + "#code", err="Fix the render settings first")
+        if not codegen.ready:
+            return back(shot_url(slug, shot_id) + "#code", err="The LLM is not configured; set LLM_API_KEY in .env")
+        current = ws.read_scene(slug, shot)
+        if feedback.strip() and not current.strip():
+            return back(shot_url(slug, shot_id) + "#code", err="There is no code to revise yet; generate it first")
+        if not feedback.strip() and not (shot.prompt.strip() or shot.script_text.strip()):
+            return back(shot_url(slug, shot_id) + "#code", err="Write a prompt for the shot first")
+        try:
+            if feedback.strip():
+                result = await codegen.revise(project, shot, settings_, current, feedback)
+            else:
+                result = await codegen.generate(project, shot, settings_)
+        except CodegenError as exc:
+            return back(shot_url(slug, shot_id) + "#code", err=f"Code generation failed: {exc}")
+        ws.write_scene(slug, shot, result.code)
+        note = result.explanation.splitlines()[0][:200] if result.explanation else ""
+        msg = ("Code revised" if feedback.strip() else "Code generated") + (f": {note}" if note else "")
+        return back(shot_url(slug, shot_id) + "#code", msg=msg)
+
+    @app.get("/p/{slug}/shots/{shot_id}/code/raw")
+    def raw_code(slug: str, shot_id: str):
+        _, shot = code_shot(slug, shot_id)
+        media = "text/javascript" if shot.engine == Engine.THREEJS else "text/x-python"
+        return Response(ws.read_scene(slug, shot), media_type=media, headers={"Cache-Control": "no-store"})
+
+    @app.get("/p/{slug}/shots/{shot_id}/threejs/live", response_class=HTMLResponse)
+    def threejs_live(slug: str, shot_id: str, run: str | None = None):
+        project, shot = code_shot(slug, shot_id)
+        if shot.engine != Engine.THREEJS:
+            raise HTTPException(400, "not a Three.js shot")
+        settings_ = _safe_render(shot, project) or RenderSettings()
+        src = f"/p/{slug}/shots/{shot_id}/code/raw"
+        if run:
+            if not re.fullmatch(r"[\w-]+", run):
+                raise HTTPException(400, "invalid run id")
+            r = ws.load_run(slug, shot_id, run)
+            src = f"/files/{slug}/renders/{shot_id}/{run}/{r.code_file or 'scene.js'}"
+            settings_ = r.render or settings_
+        return HTMLResponse(threejs.html(settings_, f"{src}?v={new_id()}", mode="live"),
+                            headers={"Cache-Control": "no-store"})
 
     # ----- runs --------------------------------------------------------------------------
     def runs_partial(request: Request, slug: str, shot_id: str, err: str | None = None):
@@ -430,6 +544,34 @@ def _params_from_form(form, inherit: bool) -> dict:
         else:
             data[f] = v in ("on", "true")
     return data
+
+
+RENDER_FIELDS = ["resolution", "ratio", "duration", "fps", "seed", "blender_engine", "samples"]
+
+
+def _has_params(form) -> bool:
+    return any(f in form for f in PARAM_FIELDS + BOOL_FIELDS)
+
+
+def _has_render(form) -> bool:
+    return any(f"render_{f}" in form for f in RENDER_FIELDS)
+
+
+def _render_from_form(form) -> dict:
+    """Render settings use `render_`-prefixed form fields so they can share a form with Seedance params."""
+    data: dict = {}
+    for f in RENDER_FIELDS:
+        v = str(form.get(f"render_{f}", "")).strip()
+        if v != "":
+            data[f] = v
+    return data
+
+
+def _safe_render(shot: Shot, project) -> RenderSettings | None:
+    try:
+        return shot.render.merged(project.default_render)
+    except ValueError:
+        return None
 
 
 def _first_error(exc: Exception) -> str:

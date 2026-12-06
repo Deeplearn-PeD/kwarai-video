@@ -11,9 +11,11 @@
 <body>
   <header class="container">
     <nav>
-      <ul><li><a href="/" class="brand"><strong>kwarai-video</strong></a> <small class="muted">Seedance 2.0 studio</small></li></ul>
+      <ul><li><a href="/" class="brand"><strong>kwarai-video</strong></a> <small class="muted">AI video &amp; code-driven 3D studio</small></li></ul>
       <ul class="status">
-        <li><span class="dot {{ 'ok' if status.api_key else 'bad' }}"></span>API key</li>
+        <li title="BytePlus ModelArk API key for Seedance"><span class="dot {{ 'ok' if status.api_key else 'bad' }}"></span>Seedance</li>
+        <li title="{{ status.llm_model }}{{ '' if status.llm else ': set LLM_API_KEY' }}"><span class="dot {{ 'ok' if status.llm else 'bad' }}"></span>LLM</li>
+        {% for name, st in status.renderers.items() %}<li title="{{ st[1] }}"><span class="dot {{ 'ok' if st[0] else 'warn' }}"></span>{{ 'Blender' if name == 'blender' else 'Three.js' }}</li>{% endfor %}
         <li title="{{ status.uploader_error or 'S3-compatible uploader for local seed videos' }}"><span class="dot {{ 'ok' if status.uploader else 'warn' }}"></span>Video uploader</li>
         <li><span class="dot {{ 'ok' if status.ffmpeg else 'warn' }}"></span>ffmpeg</li>
       </ul>
@@ -23,7 +25,7 @@
   <main class="container">
     {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
     {% if err %}<div class="flash bad">{{ err }}</div>{% endif %}
-    {% if not status.api_key %}<div class="flash warn">ARK_API_KEY is not set. You can edit projects, but generation will fail. Put it in a <code>.env</code> file and restart.</div>{% endif %}
+    {% if not status.api_key and not status.llm %}<div class="flash warn">Neither ARK_API_KEY (Seedance) nor LLM_API_KEY (code-driven 3D) is set. You can edit projects, but nothing can be generated. Put them in a <code>.env</code> file and restart.</div>{% endif %}
     {% block content %}{% endblock %}
   </main>
   <footer class="container muted"><small>Workspace: <code>{{ status.workspace }}</code></small></footer>

@@ -46,3 +46,9 @@ pre { max-height: 360px; overflow: auto; font-size: .75em; }
   .shot-card { grid-template-columns: 1fr; }
   .thumb video, .thumb .placeholder { width: 100%; }
 }
+textarea.code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8em; line-height: 1.4;
+  white-space: pre; tab-size: 4; }
+iframe.live { width: 100%; aspect-ratio: 16/9; border: 0; border-radius: 6px; background: #111; }
+.codegen { margin-top: 1rem; }
+.eng-blender { background: #e87d0d; color: #fff; } .eng-threejs { background: #333; color: #fff; }
+.st-generating, .st-rendering, .st-repairing { background: #d99a1e; color: #fff; }

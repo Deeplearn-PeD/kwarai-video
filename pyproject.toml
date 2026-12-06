@@ -1,13 +1,14 @@
 [project]
 name = "kwarai-video"
 version = "0.1.0"
-description = "Local studio for planning and rendering AI video projects with Seedance 2.0 (BytePlus ModelArk)"
+description = "Local studio for AI video projects: Seedance 2.0 generative video and LLM-written Blender / Three.js 3D animations"
 readme = "README.md"
 authors = [
     { name = "Flávio Codeço Coelho", email = "fccoelho@gmail.com" }
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=2.17.0",
     "fastapi>=0.165.0",
     "httpx>=0.29.0",
     "jinja2>=3.1.6",
@@ -24,6 +25,9 @@ kwarai-video = "kwarai_video:main"
 [project.optional-dependencies]
 s3 = [
     "boto3>=1.44.12",
+]
+threejs = [
+    "playwright>=1.65.3",
 ]
 
 [build-system]

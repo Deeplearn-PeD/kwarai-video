@@ -101,7 +101,7 @@ def _check_audio(name: str, info: MediaInfo, issues: list[Issue]) -> None:
         issues.append(Issue("error", f"{name}: audio must be 2–15 s (got {info.duration:.1f} s)"))
 
 
-def validate_shot(
+def validate_shot(  # Seedance shots
     project: Project,
     shot: Shot,
     assets_dir: Path | None = None,
@@ -204,3 +204,33 @@ def _next_shot(project: Project, shot: Shot) -> Shot | None:
 
 def has_errors(issues: list[Issue]) -> bool:
     return any(i.is_error for i in issues)
+
+
+def validate_code_shot(
+    project: Project,
+    shot: Shot,
+    code: str,
+    llm_ready: bool,
+    renderer_status: tuple[bool, str],
+) -> list[Issue]:
+    """Checks for shots rendered from LLM-written code (Blender / Three.js)."""
+    issues: list[Issue] = []
+    try:
+        shot.render.merged(project.default_render)
+    except ValueError as exc:
+        issues.append(Issue("error", f"Invalid render settings: {exc}"))
+    available, detail = renderer_status
+    if not available:
+        issues.append(Issue("error", f"{shot.engine.value} renderer unavailable: {detail}"))
+    if not code.strip():
+        if not (shot.prompt.strip() or shot.script_text.strip()):
+            issues.append(Issue("error", "No scene code and no prompt to generate it from"))
+        elif not llm_ready:
+            issues.append(Issue("error", "No scene code yet and the LLM is not configured (set LLM_API_KEY)"))
+        else:
+            issues.append(Issue("warning", "No scene code yet; the LLM will write it when you render"))
+    if shot.auto_repair and not llm_ready:
+        issues.append(Issue("warning", "Auto-repair is on but the LLM is not configured"))
+    if shot.continue_from_previous:
+        issues.append(Issue("warning", "'Continue from previous shot' is ignored for code-driven shots"))
+    return issues

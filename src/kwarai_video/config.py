@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +15,23 @@ class Settings(BaseSettings):
     # BytePlus ModelArk
     ark_api_key: str = ""
     ark_base_url: str = "https://ark.ap-southeast.bytepluses.com/api/v3"
+
+    # LLM that writes Blender / Three.js code. Any Anthropic Messages-compatible endpoint works:
+    # MiniMax (default), Anthropic (set LLM_BASE_URL empty and LLM_MODEL=claude-...), or a gateway.
+    llm_api_key: str = Field("", validation_alias=AliasChoices("llm_api_key", "minimax_api_key"))
+    llm_base_url: str = "https://api.minimax.io/anthropic"
+    llm_model: str = "MiniMax-M4"
+    llm_max_tokens: int = 32000
+    llm_effort: str = "high"  # Claude models only: low | medium | high | xhigh | max
+    llm_timeout: float = 600.0
+
+    # Local renderers for code-driven shots
+    blender_bin: str = "blender"
+    threejs_version: str = "0.170.0"
+    threejs_cdn: str = "https://cdn.jsdelivr.net/npm"
+    render_concurrency: int = 1
+    render_timeout: float = 3600.0
+    max_repairs: int = 2  # LLM fix-up rounds after a failed render
 
     # Local storage
     kwarai_workspace: Path = Path.home() / "kwarai-projects"
