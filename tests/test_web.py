@@ -93,11 +93,13 @@ def test_code_driven_shot_flow(tmp_path):
         preview = c.get(f"/p/cubes/shots/{sid}/preview").text
         assert "LLM prompt" in preview and "neon on black" in preview and "LLM will write it" in preview
 
-        r = c.post(f"/p/cubes/shots/{sid}/code/generate", data={"feedback": ""})
+        r = c.post(f"/p/cubes/shots/{sid}/code/generate", data={"feedback": "make it pink"})  # no code yet
         assert "Code generated: A cube spins." in r.text and "rotation.y" in r.text and "Live preview" in r.text
         r = c.post(f"/p/cubes/shots/{sid}/code/generate", data={"feedback": "spin around z"})
         assert "Code revised" in r.text and "rotation.z" in r.text
         assert "spin around z" in llm.calls[1][1][0]["content"]
+        first = llm.calls[0][1][0]["content"]
+        assert "Additional instructions for this version:\nmake it pink" in first and "Revise" not in first
 
         assert "rotation.z" in c.get(f"/p/cubes/shots/{sid}/code/raw").text
         live = c.get(f"/p/cubes/shots/{sid}/threejs/live").text

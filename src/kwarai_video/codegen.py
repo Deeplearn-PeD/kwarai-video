@@ -364,9 +364,12 @@ class CodeGenerator:
         return brief(project, shot, settings, self.vision)
 
     async def generate(self, project: Project, shot: Shot, settings: RenderSettings,
-                       assets_dir: Path | None = None) -> CodeResult:
-        """Write scene code from scratch for a shot."""
-        text = self.brief(project, shot, settings) + "\n\nWrite the complete code for this shot."
+                       assets_dir: Path | None = None, instructions: str = "") -> CodeResult:
+        """Write scene code from scratch for a shot, following the user's extra `instructions` if any."""
+        text = self.brief(project, shot, settings)
+        if instructions.strip():
+            text += f"\n\nAdditional instructions for this version:\n{instructions.strip()}"
+        text += "\n\nWrite the complete code for this shot."
         return await self._ask(shot, self._content(shot, text, assets_dir))
 
     async def revise(self, project: Project, shot: Shot, settings: RenderSettings, code: str,
