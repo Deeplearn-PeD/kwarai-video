@@ -26,6 +26,32 @@
     setStatus(dirty ? 'Unsaved changes' : 'Saved', dirty ? 'warn-text' : 'muted');
   }
   function setVersion(v) { version = v; if (versionInput) versionInput.value = v; }
+  // What the page says about the code (line count, "Generate" or "Revise") is rendered when the page loads;
+  // keep it true as the code changes here.
+  function describeCode() {
+    const note = document.getElementById('code-note-text');
+    const lines = value() ? value().trim().split('\n').length : 0;
+    if (note) {
+      note.textContent = lines ? `${lines} lines in ` : 'none yet';
+      if (lines) {
+        const file = document.createElement('code');
+        file.textContent = cfg.sceneFile || '';
+        note.append(file);
+      }
+    }
+    const go = document.getElementById('codegen-go');
+    if (go && !go.disabled) go.textContent = lines ? 'Revise code' : 'Generate with LLM';
+    // The Three.js live preview is only put on the page once there is code to run.
+    const placeholder = document.getElementById('live-placeholder');
+    if (lines && placeholder) {
+      const frame = document.createElement('iframe');
+      frame.id = 'live';
+      frame.className = 'live';
+      frame.title = 'Three.js live preview';
+      frame.src = cfg.saveUrl.replace(/\/code$/, '') + '/threejs/live';
+      placeholder.replaceWith(frame);
+    }
+  }
   function setValue(code) {
     if (editor) {
       // Replace the content as an edit, so Ctrl+Z can bring the previous text back.
@@ -45,6 +71,7 @@
     setDirty(false);
     hideNotice();
     setStatus(reason || 'Loaded the latest code');
+    describeCode();
     const live = document.getElementById('live');
     if (live) live.src = live.src;
   }
@@ -80,6 +107,7 @@
       setDirty(false);
       hideNotice();
       setStatus(`Saved · ${data.lines} lines`);
+      describeCode();
       const live = document.getElementById('live');
       if (live) live.src = live.src;
     } catch (err) {
@@ -87,6 +115,7 @@
     }
   }
   form.addEventListener('submit', (e) => { e.preventDefault(); save(); });
+  window.kwSaveCode = save;
   // A page restored from the browser's back/forward cache may hold old code: re-check right away.
   window.addEventListener('pageshow', (e) => { if (e.persisted) checkForChanges(); });
   textarea.addEventListener('input', () => setDirty(true));
@@ -111,6 +140,124 @@
   }
   setInterval(checkForChanges, 4000);
   window.addEventListener('focus', checkForChanges);
+
+  // ----- asking the LLM (a background job whose reply streams in) -------------------------------------------
+  function toast(level, text) {
+    document.body.dispatchEvent(new CustomEvent('kw-toast', { detail: { toasts: [{ level, text }] } }));
+  }
+  const llm = document.getElementById('llm');
+  const codegenForm = document.getElementById('codegen-form');
+  if (llm && codegenForm) {
+    const go = document.getElementById('codegen-go');
+    const cancelButton = document.getElementById('codegen-cancel');
+    const statusLine = document.getElementById('llm-status');
+    const clock = document.getElementById('llm-clock');
+    const stream = document.getElementById('llm-stream');
+    let source = null, jobId = '', startedAt = 0, clockTimer = null;
+
+    const setBusy = (busy, label) => {
+      go.disabled = busy;
+      cancelButton.hidden = !busy;
+      if (busy) go.textContent = label || 'Waiting for the LLM…'; else describeCode();
+    };
+    const tick = () => {
+      const s = Math.round((Date.now() - startedAt) / 1000);
+      clock.textContent = `${Math.floor(s / 60)} m ${s % 60} s`;
+    };
+    const detach = () => {
+      if (source) { source.close(); source = null; }
+      clearInterval(clockTimer);
+      clockTimer = null;
+    };
+    const finish = (status, level, message) => {
+      detach();
+      setBusy(false);
+      statusLine.textContent = status;
+      jobId = '';
+      if (message) toast(level, message);
+    };
+    const connect = (id) => {
+      detach();
+      jobId = id;
+      llm.hidden = false;
+      stream.textContent = '';
+      statusLine.textContent = 'The LLM is working…';
+      startedAt = Date.now();
+      clockTimer = setInterval(tick, 1000);
+      tick();
+      setBusy(true, 'Waiting for the LLM…');
+      source = new EventSource(`${llm.dataset.jobsUrl}/${id}/events`);
+      source.addEventListener('state', (e) => { stream.textContent = JSON.parse(e.data).text || ''; });
+      source.addEventListener('delta', (e) => {
+        stream.textContent += JSON.parse(e.data).text;
+        stream.scrollTop = stream.scrollHeight;
+        statusLine.textContent = 'The LLM is writing…';
+      });
+      source.addEventListener('restart', () => {
+        stream.textContent = '';
+        statusLine.textContent = 'The request failed on the way; asking again…';
+      });
+      source.addEventListener('done', async (e) => {
+        const data = JSON.parse(e.data);
+        const note = (data.explanation || '').split('\n')[0].slice(0, 200);
+        finish('Done. The editor now holds the new code.', 'ok', 'Code updated' + (note ? `: ${note}` : ''));
+        await loadLatest('Loaded the code the LLM wrote');
+      });
+      source.addEventListener('error', (e) => {  // our `error` event carries data; a connection problem does not
+        if (!e.data) { if (source && source.readyState === EventSource.CLOSED) finish('Connection lost; reload to reconnect.', 'warn'); return; }
+        const data = JSON.parse(e.data);
+        finish(data.state === 'cancelled' ? 'Cancelled' : 'Failed', data.state === 'cancelled' ? 'warn' : 'bad', data.message);
+      });
+    };
+
+    codegenForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (codegenForm.dataset.busy) return false;
+      if (window.kwCodeDirty && !confirm('You have unsaved code changes, and the LLM answer will replace them. Continue?')) return false;
+      codegenForm.dataset.busy = '1';
+      try {
+        const resp = await fetch(codegenForm.action, {
+          method: 'POST', body: new FormData(codegenForm), headers: { 'X-Fetch': '1' },
+        });
+        if (resp.status === 202) {
+          const data = await resp.json();
+          codegenForm.querySelector('textarea').value = '';
+          connect(data.job.id);
+        } else if (resp.redirected) {
+          location.reload();  // a validation message is waiting in a flash cookie
+        } else {
+          toast('bad', (await resp.text()).trim() || `HTTP ${resp.status}`);
+        }
+      } catch (err) {
+        toast('bad', `Could not reach the server: ${err.message}`);
+      } finally {
+        delete codegenForm.dataset.busy;
+      }
+    });
+    cancelButton.addEventListener('click', () => {
+      if (jobId) fetch(`${llm.dataset.jobsUrl}/${jobId}/cancel`, { method: 'POST', headers: { 'X-Fetch': '1' } }).catch(() => {});
+    });
+    if (llm.dataset.job) connect(llm.dataset.job);  // the page was (re)loaded while a job was running
+  }
+
+  // ----- still preview of a Blender shot ----------------------------------------------------------------
+  const previewGo = document.getElementById('preview-go');
+  if (previewGo) {
+    const frameInput = document.getElementById('preview-frame-no');
+    const target = document.getElementById('preview-frame');
+    previewGo.addEventListener('click', async () => {
+      previewGo.disabled = true;
+      target.setAttribute('aria-busy', 'true');
+      await save();  // the preview renders the saved code, so save the editor's content first
+      htmx.ajax('POST', previewGo.dataset.url, { target: '#' + target.id, swap: 'morph:innerHTML', values: { frame: frameInput.value } });
+    });
+    document.body.addEventListener('htmx:afterRequest', (e) => {
+      if (e.detail && e.detail.requestConfig && e.detail.requestConfig.path === previewGo.dataset.url) {
+        previewGo.disabled = false;
+        target.removeAttribute('aria-busy');
+      }
+    });
+  }
 
   // ----- completion data ---------------------------------------------------------------------------------
   const assetNames = (cfg.assets || []).map((a) => a.name);

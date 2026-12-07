@@ -1,0 +1,6 @@
+{#- Progress of a running take and the tail of its log; polled every 2 s while the run lasts. -#}
+{% if pct is not none %}
+<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ pct }}"><div class="bar" style="width: {{ pct }}%"></div></div>
+{% endif %}
+<small class="muted">{{ run.status.value }}{% if run.attempts and run.status.value == 'repairing' %} (round {{ run.attempts }}){% endif %} · {{ run.updated_at | since }}{% if prog %} · frame {{ prog[0] }} of {{ prog[1] }}{% endif %}</small>
+{% if lines %}<pre class="tail">{{ lines }}</pre>{% endif %}

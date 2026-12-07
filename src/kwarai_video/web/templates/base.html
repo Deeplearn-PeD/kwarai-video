@@ -3,31 +3,42 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>/* the saved theme is applied before first paint, to avoid a flash of the other one */
+    try { const t = localStorage.getItem('kwarai-theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
   <title>{% block title %}kwarai-video{% endblock %}</title>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2.0.6/css/pico.min.css">
+  <link rel="stylesheet" href="/static/vendor/pico.min.css">
   <link rel="stylesheet" href="/static/style.css">
-  <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.4/dist/htmx.min.js"></script>
+  <script src="/static/vendor/htmx.min.js" defer></script>
+  <script src="/static/vendor/idiomorph.min.js" defer></script>
+  <script src="/static/vendor/idiomorph-htmx.js" defer></script>
+  <script src="/static/vendor/sse.min.js" defer></script>
+  <script src="/static/vendor/Sortable.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
 </head>
-<body>
+<body hx-ext="sse, morph">
   <header class="container">
     <nav>
       <ul><li><a href="/" class="brand"><strong>kwarai-video</strong></a> <small class="muted">AI video &amp; code-driven 3D studio</small></li></ul>
-      <ul class="status">
-        <li title="BytePlus ModelArk API key for Seedance"><span class="dot {{ 'ok' if status.api_key else 'bad' }}"></span>Seedance</li>
-        <li title="{{ status.llm_model }}{{ '' if status.llm else ': set LLM_API_KEY' }}"><span class="dot {{ 'ok' if status.llm else 'bad' }}"></span>LLM</li>
-        {% for name, st in status.renderers.items() %}<li title="{{ st[1] }}"><span class="dot {{ 'ok' if st[0] else 'warn' }}"></span>{{ 'Blender' if name == 'blender' else 'Three.js' }}</li>{% endfor %}
-        <li title="{{ status.uploader_error or 'S3-compatible uploader for local seed videos' }}"><span class="dot {{ 'ok' if status.uploader else 'warn' }}"></span>Video uploader</li>
-        <li><span class="dot {{ 'ok' if status.ffmpeg else 'warn' }}"></span>ffmpeg</li>
+      {#- Refreshed every 10 s: tools installed while the app runs show up without a restart. -#}
+      <ul class="status" id="status" hx-get="/status" hx-trigger="load, every 10s" hx-swap="innerHTML">
+        {% include "_status.html" %}
       </ul>
     </nav>
-    {% block crumbs %}{% endblock %}
+    <div class="row spread">
+      {% block crumbs %}{% endblock %}
+      <button type="button" class="outline small" id="theme-toggle" aria-label="Switch between light and dark theme" title="Light / dark theme">◐</button>
+    </div>
   </header>
   <main class="container">
-    {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
-    {% if err %}<div class="flash bad">{{ err }}</div>{% endif %}
+    {#- Flash messages: shown once as toasts, then gone (no `?msg=` in the URL). -#}
+    <div id="toasts" role="status" aria-live="polite">
+      {% for t in toasts or [] %}{% include "_toast.html" %}{% endfor %}
+    </div>
     {% if not status.api_key and not status.llm %}<div class="flash warn">Neither ARK_API_KEY (Seedance) nor LLM_API_KEY (code-driven 3D) is set. You can edit projects, but nothing can be generated. Put them in a <code>.env</code> file and restart.</div>{% endif %}
     {% block content %}{% endblock %}
   </main>
-  <footer class="container muted"><small>Workspace: <code>{{ status.workspace }}</code></small></footer>
+  <footer class="container muted"><small>Workspace: <code>{{ status.workspace }}</code>
+    {%- if status.env_file %} · settings read from <code title="{{ status.env_file }}">{{ status.env_file }}</code>
+    {%- else %} · no <code>.env</code> found (looked in the current directory and <code>~/.config/kwarai-video/</code>; or set <code>KW_ENV_FILE</code>){% endif %}</small></footer>
 </body>
 </html>

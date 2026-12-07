@@ -8,15 +8,26 @@
   html, body { margin: 0; height: 100%; background: #111; overflow: hidden; }
   canvas { display: block; }
   body.live { display: flex; align-items: center; justify-content: center; }
-  body.live canvas { max-width: 100%; max-height: 100%; width: auto !important; height: auto !important; }
+  body.live canvas { max-width: 100%; max-height: 100%; width: auto !important; height: auto !important; margin-bottom: 2rem; }
   #err { position: fixed; inset: 0; margin: 0; padding: 1rem; color: #ff8a80; background: #1a1a1a;
          font: 12px/1.4 monospace; white-space: pre-wrap; overflow: auto; display: none; }
-  #clock { position: fixed; left: 8px; bottom: 6px; color: #aaa; font: 11px monospace; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: .6rem; align-items: center;
+         padding: .3rem .7rem; background: rgba(0, 0, 0, .7); color: #ddd; font: 12px monospace; }
+  #bar[hidden] { display: none; }
+  #bar button { background: #333; color: #eee; border: 1px solid #555; border-radius: 4px; min-width: 2.2rem;
+                padding: .15rem .4rem; cursor: pointer; font: inherit; }
+  #bar button:hover { background: #444; }
+  #scrub { flex: 1; accent-color: #6cf; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <pre id="err"></pre>
+<div id="bar" hidden>
+  <button id="play" type="button" aria-label="Play or pause" title="Play / pause">❚❚</button>
+  <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="Time">
+  <span id="clock"></span>
+</div>
 <script type="module">
 const CFG = __CONFIG__;
 
@@ -63,16 +74,29 @@ try {
   };
 
   if (CFG.mode === 'live') {
+    // Real-time playback with a scrubber, so any moment of the shot can be inspected. Everything still comes
+    // from `t`: the final render calls update() for each frame time exactly as the scrubber does here.
     document.body.classList.add('live');
-    const clock = document.createElement('div'); clock.id = 'clock'; document.body.appendChild(clock);
-    const start = performance.now();
+    const bar = document.getElementById('bar'), play = document.getElementById('play'), scrub = document.getElementById('scrub');
+    const clock = document.getElementById('clock');
+    bar.hidden = false;
+    let playing = true, t = 0, last = performance.now();
+    const show = (time) => {
+      try { update(time, dt, Math.floor(time * CFG.fps)); renderer.render(result.scene, result.camera); }
+      catch (e) { fail(e); return; }
+      clock.textContent = `${time.toFixed(2)} / ${CFG.duration}s`;
+      scrub.value = Math.round(time / CFG.duration * 1000);
+    };
+    scrub.addEventListener('input', () => { t = scrub.value / 1000 * CFG.duration; last = performance.now(); show(t); });
+    play.addEventListener('click', () => {
+      playing = !playing; play.textContent = playing ? '❚❚' : '▶'; last = performance.now();
+    });
+    show(0);
     const loop = () => {
       if (window.kwError) return;
-      const t = ((performance.now() - start) / 1000) % CFG.duration;
-      const frame = Math.floor(t * CFG.fps);
-      try { update(frame / CFG.fps, dt, frame); renderer.render(result.scene, result.camera); }
-      catch (e) { fail(e); return; }
-      clock.textContent = `${t.toFixed(2)} / ${CFG.duration}s`;
+      const now = performance.now();
+      if (playing) { t = (t + (now - last) / 1000) % CFG.duration; show(t); }
+      last = now;
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);

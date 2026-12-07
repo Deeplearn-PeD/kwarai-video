@@ -20,7 +20,8 @@ class FakeArk:
         self._polls: dict[str, int] = {}
         router.post(f"{BASE}/contents/generations/tasks").mock(side_effect=self._create)
         router.get(url__regex=rf"{BASE}/contents/generations/tasks/.+").mock(side_effect=self._get)
-        router.delete(url__regex=rf"{BASE}/contents/generations/tasks/.+").mock(return_value=httpx.Response(200, json={}))
+        router.delete(url__regex=rf"{BASE}/contents/generations/tasks/.+").mock(
+            return_value=httpx.Response(200, json={}))
         router.get(VIDEO_URL).mock(return_value=httpx.Response(200, content=video_bytes))
         router.get(FRAME_URL).mock(return_value=httpx.Response(200, content=b"JPEG"))
 
@@ -40,6 +41,7 @@ class FakeArk:
         body = {"id": task_id, "status": status, "seed": 1234}
         if status == "succeeded":
             body["content"] = {"video_url": VIDEO_URL, "last_frame_url": FRAME_URL}
+            body["usage"] = {"completion_tokens": 120}
         if status == "failed":
             body["error"] = self.error or {"code": "InputImageSensitiveContentDetected", "message": "face detected"}
         return httpx.Response(200, json=body)

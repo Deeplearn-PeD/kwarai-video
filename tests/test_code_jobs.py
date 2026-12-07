@@ -1,24 +1,30 @@
+from typing import Any
+
 import pytest
 
+from kwarai_video.codegen import CodeGenerator
 from kwarai_video.jobs import JobManager, ValidationFailed
 from kwarai_video.models import Engine, RenderOverrides, RunStatus, Shot
 from kwarai_video.seedance import SeedanceClient
+from kwarai_video.store import Workspace
 
 from .conftest import needs_ffmpeg
 from .fake_ark import BASE
-from .fakes import GOOD_JS, FakeRenderer, fenced, make_codegen
+from .fakes import GOOD_JS, FakeBlenderRenderer, FakeRenderer, fenced, make_codegen
 from .test_jobs import add_shots, wait_terminal
 
 pytestmark = needs_ffmpeg
 
 
-def manager(ws, codegen=None, renderer=None, max_repairs=2):
+def manager(ws: Workspace, codegen: CodeGenerator | None = None,
+            renderer: FakeRenderer | FakeBlenderRenderer | None = None,
+            max_repairs: int = 2) -> tuple[JobManager, FakeRenderer]:
     renderer = renderer or FakeRenderer()
     return JobManager(ws, SeedanceClient("key", BASE), poll_interval=0.01, wait_interval=0.01, codegen=codegen,
                       renderers={renderer.engine: renderer}, max_repairs=max_repairs), renderer
 
 
-def code_shot(**kw):
+def code_shot(**kw: Any) -> Shot:
     return Shot(engine=Engine.THREEJS, prompt="a spinning cube", render=RenderOverrides(duration=1, fps=4), **kw)
 
 
@@ -29,7 +35,7 @@ async def test_generates_code_then_renders(ws, project):
     run = jm.submit(project.slug, shot.id)
     (done,) = await wait_terminal(ws, project.slug, shot.id)
     assert done.status == RunStatus.SUCCEEDED, done.error
-    assert done.engine == Engine.THREEJS and done.render.fps == 4
+    assert done.engine == Engine.THREEJS and done.render is not None and done.render.fps == 4
     run_dir = ws.run_dir(project.slug, shot.id, run.id)
     assert (run_dir / "video.mp4").stat().st_size > 0 and (run_dir / "last_frame.jpg").exists()
     assert not (run_dir / "frames").exists()
@@ -52,7 +58,7 @@ async def test_failed_render_is_repaired_by_llm(ws, project):
     gen, llm = make_codegen(fenced(GOOD_JS))
     (shot,) = add_shots(ws, project, code_shot())
     ws.write_scene(project.slug, shot, "export default () => BROKEN")
-    jm, renderer = manager(ws, gen)
+    jm, _renderer = manager(ws, gen)
     jm.submit(project.slug, shot.id)
     (done,) = await wait_terminal(ws, project.slug, shot.id)
     assert done.status == RunStatus.SUCCEEDED and done.attempts == 1
@@ -62,13 +68,13 @@ async def test_failed_render_is_repaired_by_llm(ws, project):
 
 async def test_gives_up_after_max_repairs(ws, project):
     broken = fenced("export default () => BROKEN")
-    gen, llm = make_codegen(broken, broken)
+    gen, _llm = make_codegen(broken, broken)
     (shot,) = add_shots(ws, project, code_shot())
     ws.write_scene(project.slug, shot, "export default () => BROKEN")
     jm, _ = manager(ws, gen, max_repairs=2)
     jm.submit(project.slug, shot.id)
     (done,) = await wait_terminal(ws, project.slug, shot.id)
-    assert done.status == RunStatus.FAILED and done.attempts == 2 and "BROKEN is not defined" in done.error
+    assert done.status == RunStatus.FAILED and done.attempts == 2 and "BROKEN is not defined" in (done.error or "")
 
 
 async def test_auto_repair_off_fails_immediately(ws, project):

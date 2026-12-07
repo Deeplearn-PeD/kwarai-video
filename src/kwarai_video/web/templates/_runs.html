@@ -1,26 +1,36 @@
+{#- The takes panel. It is swapped in with a DOM morph, so elements that did not change (a video being
+    played, an open form) stay in place. `err` is a problem to keep in view next to the buttons. -#}
 {% set base = '/p/' ~ project.slug ~ '/shots/' ~ shot.id %}
-<div {% if polling %}hx-get="{{ base }}/runs" hx-trigger="every 5s" hx-swap="outerHTML" hx-target="this"{% endif %}>
 {% if err %}<div class="flash bad">{{ err }}</div>{% endif %}
-{% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
 {% for r in runs %}
-  <div class="run {{ 'selected' if take and take.id == r.id }}">
+  <div class="run {{ 'selected' if take and take.id == r.id }}" id="run-{{ r.id }}">
     <div class="row spread">
       <span><span class="badge st-{{ r.status.value }}">{{ r.status.value }}</span>
         <small class="muted">{{ r.created_at.strftime('%Y-%m-%d %H:%M') }} ·
           {% if r.render %}{{ r.engine.value }} · {{ r.render.size[0] }}×{{ r.render.size[1] }} · {{ r.render.fps }} fps · {{ r.render.duration }}s{% if r.attempts %} · {{ r.attempts }} repair(s){% endif %}
-          {% elif r.params %}{{ r.params.resolution }} · {{ r.params.ratio }} · {{ r.params.duration }}s{% endif %}{% if r.seed is not none %} · seed {{ r.seed }}{% endif %}</small></span>
+          {% elif r.params %}{{ r.params.resolution }} · {{ r.params.ratio }} · {{ r.params.duration }}s{% endif %}{% if r.seed is not none %} · seed {{ r.seed }}{% endif %}
+          {%- if r.usage %} · {{ r.usage | usage }}{% endif %}</small></span>
       <span class="row">
         {% if r.status == RunStatus.SUCCEEDED %}
           {% if take and take.id == r.id %}<small class="badge st-succeeded">★ selected take</small>
-          {% else %}<button class="outline small" hx-post="{{ base }}/runs/{{ r.id }}/select" hx-target="#runs">Select</button>{% endif %}
+          {% else %}<button class="outline small" hx-post="{{ base }}/runs/{{ r.id }}/select" hx-target="#runs" hx-swap="morph:innerHTML">Select</button>{% endif %}
+          {% if r.length %}<small class="muted" title="length of the take">{{ r.length | clock }}</small>{% endif %}
+        {% endif %}
+        {% if r.status == RunStatus.FAILED and r.video_url %}
+          <button class="outline small" title="The video was generated but could not be downloaded; fetch it again"
+                  hx-post="{{ base }}/runs/{{ r.id }}/retry-download" hx-target="#runs" hx-swap="morph:innerHTML">Retry download</button>
         {% endif %}
         {% if not r.status.terminal %}
-          <button class="outline secondary small" hx-post="{{ base }}/runs/{{ r.id }}/cancel" hx-target="#runs" hx-confirm="Cancel this run?">Cancel</button>
+          <button class="outline secondary small" hx-post="{{ base }}/runs/{{ r.id }}/cancel" hx-target="#runs" hx-swap="morph:innerHTML" hx-confirm="Cancel this run?">Cancel</button>
         {% else %}
-          <button class="outline secondary small" hx-post="{{ base }}/runs/{{ r.id }}/delete" hx-target="#runs" hx-confirm="Delete this take and its files?">✕</button>
+          <button class="outline secondary small" hx-post="{{ base }}/runs/{{ r.id }}/delete" hx-target="#runs" hx-swap="morph:innerHTML" hx-confirm="Delete this take and its files? It goes to the trash." aria-label="Delete this take">✕</button>
         {% endif %}
       </span>
     </div>
+    {% if not r.status.terminal %}
+      {#- Progress and the tail of the log, polled while the run lasts. -#}
+      <div id="log-{{ r.id }}" class="logtail" hx-get="{{ base }}/runs/{{ r.id }}/log" hx-trigger="load, every 2s" hx-swap="morph:innerHTML"></div>
+    {% endif %}
     {% if r.video_file %}
       <video controls preload="metadata" src="/files/{{ project.slug }}/renders/{{ shot.id }}/{{ r.id }}/{{ r.video_file }}"></video>
     {% endif %}
@@ -38,11 +48,11 @@
       <summary><small>Save as asset…</small></summary>
       {% if items is none %}
         <p><small class="muted">Re-runs this take's code to list the objects it builds (a few seconds).</small></p>
-        <button class="outline small" hx-post="{{ base }}/runs/{{ r.id }}/scan-objects" hx-target="#runs">Find objects to save</button>
+        <button class="outline small" hx-post="{{ base }}/runs/{{ r.id }}/scan-objects" hx-target="#runs" hx-swap="morph:innerHTML">Find objects to save</button>
       {% elif not items %}
         <p><small class="muted">This take has no objects that can be saved (only cameras and lights).</small></p>
       {% else %}
-      <form hx-post="{{ base }}/runs/{{ r.id }}/save-asset" hx-target="#runs" class="save-asset-form"
+      <form hx-post="{{ base }}/runs/{{ r.id }}/save-asset" hx-target="#runs" hx-swap="morph:innerHTML" class="save-asset-form"
             hx-on::before-request="this.querySelector('button').setAttribute('aria-busy', 'true')">
         <label><small>Object</small>
           <select name="target">
@@ -68,4 +78,3 @@
 {% else %}
   <p class="muted">No takes yet.</p>
 {% endfor %}
-</div>

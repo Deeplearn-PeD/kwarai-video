@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import shutil
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
@@ -79,7 +80,8 @@ class ThreeJSRenderer:
         return harness_html(settings, scene_url, mode, self.version, self.cdn, assets)
 
     async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path,
-                            assets: dict[str, Path] | None = None) -> Path:
+                            assets: dict[str, Path] | None = None) -> AsyncGenerator[bytes, None]:
+        """Yield each frame as PNG bytes, rendered offline by headless Chromium (via Playwright)."""
         try:
             from playwright.async_api import Error as PlaywrightError
             from playwright.async_api import async_playwright
@@ -87,7 +89,6 @@ class ThreeJSRenderer:
             raise RenderError("playwright is not installed (uv sync --extra threejs)") from exc
         frames = run_dir / "frames"
         shutil.rmtree(frames, ignore_errors=True)
-        frames.mkdir(parents=True)
         (run_dir / "scene.js").write_text(code, encoding="utf-8")
         assets = assets or {}
         # Each asset is served under its own folder, so a .gltf's relative buffer/texture URIs resolve to
@@ -98,8 +99,11 @@ class ThreeJSRenderer:
         log_path = run_dir / LOG_FILE
 
         def write_log():
+            if not log_lines:
+                return
             with open(log_path, "a", encoding="utf-8") as fh:
                 fh.write("\n".join(log_lines) + "\n")
+            log_lines.clear()
 
         async def serve(route):
             url = route.request.url
@@ -116,7 +120,8 @@ class ThreeJSRenderer:
             async with async_playwright() as p:
                 browser = await p.chromium.launch(args=CHROMIUM_ARGS)
                 try:
-                    page = await browser.new_page(viewport=dict(zip(("width", "height"), settings.size)))
+                    width, height = settings.size
+                    page = await browser.new_page(viewport={"width": width, "height": height})
                     page.on("console", lambda m: log_lines.append(f"[console.{m.type}] {m.text}"))
                     page.on("pageerror", lambda e: log_lines.append(f"[pageerror] {e}"))
                     page.on("requestfailed", lambda r: log_lines.append(f"[requestfailed] {r.url} {r.failure}"))
@@ -137,9 +142,11 @@ class ThreeJSRenderer:
                         try:
                             data_url = await page.evaluate("(i) => window.kwFrame(i)", i)
                         except PlaywrightError as exc:
-                            raise RenderError(f"frame {i} failed", "\n".join(log_lines + [str(exc)])) from exc
-                        png = base64.b64decode(data_url.split(",", 1)[1])
-                        (frames / f"frame_{i + 1:04d}.png").write_bytes(png)
+                            log_lines.append(str(exc))
+                            raise RenderError(f"frame {i} failed", "\n".join(log_lines)) from exc
+                        log_lines.append(f"KWARAI: frame {i + 1}/{total}")
+                        write_log()  # the UI reads the progress while the render runs
+                        yield base64.b64decode(data_url.split(",", 1)[1])
                     log_lines.append("done")
                 finally:
                     await browser.close()
@@ -147,4 +154,3 @@ class ThreeJSRenderer:
             raise RenderError(f"headless Chromium failed: {exc}", "\n".join(log_lines + [str(exc)])) from exc
         finally:
             write_log()
-        return frames

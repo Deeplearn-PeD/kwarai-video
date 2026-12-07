@@ -87,3 +87,69 @@ nav.tabs a[aria-selected="true"] { color: var(--pico-color); background: var(--p
 .save-asset-form .checks label.check { align-items: center; }
 .save-asset-form .checks input[type=checkbox] { margin: 0; flex: none; }
 .save-asset-form button { width: auto; justify-self: start; }
+
+/* ----- toasts (flash messages) ------------------------------------------------------------------- */
+#toasts { position: fixed; right: 1rem; bottom: 1rem; z-index: 100; display: flex; flex-direction: column; gap: .5rem;
+  width: min(28rem, calc(100vw - 2rem)); }
+#toasts:empty { display: none; }
+.toast { display: flex; align-items: center; gap: .75rem; padding: .6rem .9rem; border-radius: var(--pico-border-radius);
+  background: var(--pico-card-background-color); color: var(--pico-color); border: 1px solid var(--pico-card-border-color);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .25); font-size: .9em; animation: toast-in .2s ease-out; }
+.toast.leaving { opacity: 0; transition: opacity .2s; }
+.toast > span { flex: 1; }
+.toast.ok { border-left: 4px solid #2e9d5b; } .toast.bad { border-left: 4px solid #d6453d; } .toast.warn { border-left: 4px solid #d99a1e; }
+.toast-action { margin: 0; } .toast-action button { width: auto; margin: 0; }
+.toast-close { background: none; border: 0; color: var(--pico-muted-color); font-size: 1.2em; line-height: 1; cursor: pointer;
+  padding: 0 .2rem; width: auto; margin: 0; }
+@keyframes toast-in { from { transform: translateY(.5rem); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* ----- status bar -------------------------------------------------------------------------------- */
+nav .status .jobs a { color: var(--pico-color); }
+.dot.pulse { animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+#theme-toggle { width: auto; margin: 0; padding: .2rem .55rem; }
+
+/* ----- progress of a running take ----------------------------------------------------------------- */
+.logtail { margin: .35rem 0; }
+.logtail .progress { height: .45rem; border-radius: .25rem; background: var(--pico-secondary-background); overflow: hidden; margin-bottom: .25rem; }
+.logtail .progress .bar { height: 100%; background: #2e9d5b; transition: width .4s; }
+pre.tail { max-height: 9em; margin: .35rem 0 0; padding: .5rem .7rem; background: var(--pico-card-background-color);
+  border: 1px solid var(--pico-muted-border-color); border-radius: 6px; white-space: pre-wrap; }
+
+/* ----- storyboard cards and drag-and-drop --------------------------------------------------------- */
+.shot-card { grid-template-columns: auto 160px 1fr auto; }
+.drag-handle { background: none; border: 0; color: var(--pico-muted-color); cursor: grab; font-size: 1em; padding: 0 .3rem;
+  width: auto; margin: 0; line-height: 1; user-select: none; }
+.drag-handle:hover { color: var(--pico-color); }
+.sortable-ghost { opacity: .4; }
+.sortable-chosen .drag-handle { cursor: grabbing; }
+.thumb { position: relative; }
+.thumb .badge.duration { position: absolute; right: .35rem; bottom: .35rem; background: rgba(0, 0, 0, .7); margin: 0; }
+.media-item { grid-template-columns: auto 120px 1fr auto; }
+.badge.st-running, .badge.st-failed { color: #fff; text-decoration: none; }
+
+/* ----- LLM reply stream and the still preview ----------------------------------------------------- */
+.llm { margin-top: .75rem; }
+.llm pre { max-height: 16em; margin: .35rem 0 0; padding: .6rem .8rem; background: var(--pico-card-background-color);
+  border: 1px solid var(--pico-muted-border-color); border-radius: 6px; white-space: pre-wrap; }
+figure.still { margin: 0; }
+figure.still img { width: 100%; border-radius: 6px; background: #111; display: block; }
+#preview-frame[aria-busy="true"] { opacity: .6; }
+#codegen-go[aria-busy="true"], #codegen-cancel[hidden] { display: none; }
+#codegen-form .row button { width: auto; margin: 0; }
+.shot-layout aside article > small.muted { display: block; margin: -.25rem 0 .5rem; }
+
+/* ----- phones ------------------------------------------------------------------------------------ */
+@media (max-width: 640px) {
+  .media-item { grid-template-columns: 1fr; }
+  .media-item .media-thumb img, .media-item .media-thumb video, .media-item .media-thumb .placeholder { width: 100%; }
+  .media-item .media-thumb audio { width: 100%; }
+  .media-item .actions, .shot-card .actions { justify-content: flex-start; }
+  .shot-card { grid-template-columns: 1fr; }
+  .shot-card .drag-handle { display: none; }
+  #codebar, nav .status { flex-wrap: wrap; }
+}
+
+/* A take's buttons stay together on one line; the meta text wraps instead. */
+.run .row.spread > span:first-child { min-width: 0; flex: 1 1 12rem; }
+.run .row.spread > span.row { flex: none; white-space: nowrap; }

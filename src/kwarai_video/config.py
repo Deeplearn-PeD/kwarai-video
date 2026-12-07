@@ -2,19 +2,36 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
 # Models whose Anthropic-compatible endpoint accepts image input (checked by a test call for MiniMax-M4).
 VISION_MODEL_PREFIXES = ("claude-", "minimax-m4")
 
 
+def env_files() -> tuple[str, ...]:
+    """Where a `.env` is looked for: `KW_ENV_FILE` when set, else the current directory, then the user's config
+    directory (so the app still finds its keys when started from somewhere else)."""
+    if os.environ.get("KW_ENV_FILE"):
+        return (os.environ["KW_ENV_FILE"],)
+    return (".env", str(Path.home() / ".config" / "kwarai-video" / ".env"))
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=env_files(), env_file_encoding="utf-8", extra="ignore")
+
+    def __init__(self, *args, **kwargs):
+        # Remember where settings were actually read from (tests pass `_env_file=None` to read none).
+        env_file = kwargs.get("_env_file", env_files())
+        candidates = (env_file,) if isinstance(env_file, str) else tuple(env_file or ())
+        super().__init__(*args, **kwargs)
+        self._env_file_candidates = [Path(p).expanduser() for p in candidates]
+
+    _env_file_candidates: list[Path]  # where settings were looked for (private, not a field)
 
     # BytePlus ModelArk
     ark_api_key: str = ""
@@ -50,6 +67,8 @@ class Settings(BaseSettings):
     # Job runner
     max_concurrency: int = 3
     poll_interval: float = 10.0
+    download_retries: int = 3  # attempts to fetch a generated take before giving up (it stays recoverable)
+    retry_delay: float = 2.0  # seconds before the first retry; doubles each time
 
     # Optional S3-compatible uploader for local seed videos (BytePlus TOS, AWS S3, R2, MinIO...)
     s3_bucket: str = ""
@@ -72,6 +91,14 @@ class Settings(BaseSettings):
     @property
     def workspace(self) -> Path:
         return self.kwarai_workspace.expanduser()
+
+    @property
+    def env_file_used(self) -> str | None:
+        """The settings file that was read, if any; shown in the UI so a missing one is not silent."""
+        for path in self._env_file_candidates:
+            if path.is_file():
+                return str(path.resolve())
+        return None
 
 
 @lru_cache

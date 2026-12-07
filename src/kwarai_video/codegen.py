@@ -2,20 +2,24 @@
 
 The LLM is reached through the Anthropic Messages API shape, which MiniMax, Anthropic and several gateways
 serve. Each engine has a fixed *contract* (what the harness provides and what the code must do) that is given to
-the model as the system prompt; the renderers in `kwarai_video.render` implement the other side of it.
+the model as the system prompt; the harnesses in `kwarai_video.renderers` implement the other side of it.
 """
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass
-from typing import Protocol
-
+import asyncio
 import base64
 import io
+import logging
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from .models import AssetRole, Engine, Project, RenderSettings, SceneAsset, Shot
+
+log = logging.getLogger(__name__)
 
 BLENDER_CONTRACT = """\
 You write Python scripts for Blender {blender_version} that build and animate a 3D scene, rendered headlessly.
@@ -145,25 +149,40 @@ RETRY_NOTE = ("Your previous attempt spent its entire output budget on planning 
 
 
 class LLM(Protocol):
-    """Minimal chat interface: return the model's text reply."""
+    """Minimal chat interface: return the model's text reply.
+
+    `on_text`, when given, receives the reply's text as it streams in (so a UI can show it), and `on_restart` is
+    called when a failed request is about to be sent again, so that the text received so far can be discarded.
+    """
 
     @property
     def ready(self) -> bool: ...
 
-    async def complete(self, system: str, messages: list[dict], effort: str | None = None) -> str: ...
+    async def complete(self, system: str, messages: list[dict], effort: str | None = None,
+                       on_text: Callable[[str], None] | None = None,
+                       on_restart: Callable[[], None] | None = None) -> str: ...
+
+    #: tokens used by the last `complete` call (input_tokens, output_tokens...), for cost tracking
+    last_usage: dict | None
 
     async def aclose(self) -> None: ...
+
+
+# HTTP statuses worth sending the same request again for.
+RETRY_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}
 
 
 class AnthropicCompatibleLLM:
     """Talks to any Anthropic Messages-compatible endpoint (MiniMax by default) through the Anthropic SDK."""
 
     def __init__(self, api_key: str, base_url: str, model: str, max_tokens: int = 32000, effort: str = "",
-                 timeout: float = 600.0, http_client=None):
+                 timeout: float = 600.0, http_client=None, max_retries: int = 3, retry_delay: float = 1.0):
         self.api_key, self.base_url, self.model = api_key, base_url, model
         self.max_tokens, self.effort, self.timeout = max_tokens, effort, timeout
+        self.max_retries, self.retry_delay = max_retries, retry_delay
         self._http_client = http_client  # an anthropic.DefaultAsyncHttpxClient, e.g. with a mock transport
         self._client = None
+        self.last_usage: dict | None = None
 
     @property
     def ready(self) -> bool:
@@ -183,7 +202,8 @@ class AnthropicCompatibleLLM:
         if self._client is None:
             import anthropic
 
-            kwargs: dict = {"timeout": self.timeout}
+            # Retries are handled here (with backoff and a hook for streaming listeners), not by the SDK.
+            kwargs: dict = {"timeout": self.timeout, "max_retries": 0}
             if self.api_key:
                 kwargs["api_key"] = self.api_key
             if self.base_url:
@@ -196,27 +216,48 @@ class AnthropicCompatibleLLM:
                 raise CodegenError(f"LLM client not configured: {exc}") from exc
         return self._client
 
-    async def complete(self, system: str, messages: list[dict], effort: str | None = None) -> str:
+    async def _stream(self, client, params: dict, on_text: Callable[[str], None] | None):
+        manager = client.beta.messages.stream(**params) if self.is_claude else client.messages.stream(**params)
+        async with manager as stream:
+            if on_text is not None:
+                async for delta in stream.text_stream:
+                    on_text(delta)
+            return await stream.get_final_message()
+
+    async def complete(self, system: str, messages: list[dict], effort: str | None = None,
+                       on_text: Callable[[str], None] | None = None,
+                       on_restart: Callable[[], None] | None = None) -> str:
         import anthropic
 
         client = self._get_client()
         effort = effort or self.default_effort
         params: dict = {"model": self.model, "max_tokens": self.max_tokens, "system": system, "messages": messages,
                         "output_config": {"effort": effort}}
-        try:
-            if self.is_claude:
-                # Claude: adaptive thinking + effort, and server-side fallback if a request is declined.
-                params.update(thinking={"type": "adaptive"}, betas=["server-side-fallback-2026-07-01"],
-                              fallbacks="default")
-                async with client.beta.messages.stream(**params) as stream:
-                    message = await stream.get_final_message()
-            else:
-                async with client.messages.stream(**params) as stream:
-                    message = await stream.get_final_message()
-        except anthropic.APIStatusError as exc:
-            raise CodegenError(f"LLM request failed (HTTP {exc.status_code}): {exc.message}") from exc
-        except anthropic.APIConnectionError as exc:
-            raise CodegenError(f"could not reach the LLM at {self.base_url or 'api.anthropic.com'}: {exc}") from exc
+        if self.is_claude:
+            # Claude: adaptive thinking + effort, and server-side fallback if a request is declined.
+            params.update(thinking={"type": "adaptive"}, betas=["server-side-fallback-2026-07-01"],
+                          fallbacks="default")
+        for attempt in range(self.max_retries + 1):
+            try:
+                message = await self._stream(client, params, on_text)
+                break
+            except anthropic.APIStatusError as exc:
+                retryable = exc.status_code in RETRY_STATUS and attempt < self.max_retries
+                if not retryable:
+                    raise CodegenError(f"LLM request failed (HTTP {exc.status_code}): {exc.message}") from exc
+                retry_after = exc.response.headers.get("retry-after") if exc.response is not None else None
+                delay = float(retry_after) if retry_after and retry_after.isdigit() else self.retry_delay * 2 ** attempt
+            except anthropic.APIConnectionError as exc:  # network errors and timeouts
+                if attempt >= self.max_retries:
+                    raise CodegenError(
+                        f"could not reach the LLM at {self.base_url or 'api.anthropic.com'}: {exc}") from exc
+                delay = self.retry_delay * 2 ** attempt
+            # The request failed on the way; a generation can take minutes, so tell the listener to start over.
+            log.warning("LLM request failed (attempt %d of %d); retrying in %.1f s", attempt + 1,
+                        self.max_retries + 1, delay)
+            if on_restart is not None:
+                on_restart()
+            await asyncio.sleep(delay)
         if message.stop_reason == "refusal":
             raise CodegenError("the LLM declined this request")
         text = "".join(getattr(b, "text", "") for b in message.content if b.type == "text")
@@ -226,6 +267,7 @@ class AnthropicCompatibleLLM:
                 "code; try a simpler prompt, raise LLM_MAX_TOKENS, or lower LLM_EFFORT")
         if message.stop_reason == "max_tokens" and "```" in text and text.count("```") % 2:
             raise CodegenError("the LLM reply was cut off (max tokens); raise LLM_MAX_TOKENS or simplify the shot")
+        self.last_usage = {k: v for k, v in message.usage.model_dump().items() if isinstance(v, int)}
         return text
 
     async def aclose(self) -> None:
@@ -238,13 +280,14 @@ class CodeResult:
     code: str
     explanation: str
     raw: str
+    usage: dict | None = None  # tokens used by the LLM call that produced it, for cost tracking
 
 
 FENCE = re.compile(r"```[ \t]*([\w+-]*)[^\n]*\n(.*?)```", re.S)
 LANGS = {Engine.BLENDER: {"python", "py", "python3"}, Engine.THREEJS: {"javascript", "js", "mjs", "jsx"}}
 
 
-def extract_code(text: str, engine: Engine) -> CodeResult:
+def extract_code(text: str, engine: Engine, usage: dict | None = None) -> CodeResult:
     """Pull the scene code out of an LLM reply: the largest fenced block, preferring the engine's language."""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)  # reasoning some models put inline
     blocks = [(lang.lower(), body) for lang, body in FENCE.findall(text)]
@@ -260,7 +303,7 @@ def extract_code(text: str, engine: Engine) -> CodeResult:
         raise CodegenError("the generated module has no `export default` createScene function")
     if engine == Engine.BLENDER and "bpy" not in code:
         raise CodegenError("the generated script does not use bpy")
-    return CodeResult(code=code, explanation=explanation, raw=text)
+    return CodeResult(code=code, explanation=explanation, raw=text, usage=usage)
 
 
 def system_prompt(engine: Engine, threejs_version: str = "0.170.0", blender_version: str = "4.2+") -> str:
@@ -364,27 +407,31 @@ class CodeGenerator:
         return brief(project, shot, settings, self.vision)
 
     async def generate(self, project: Project, shot: Shot, settings: RenderSettings,
-                       assets_dir: Path | None = None, instructions: str = "") -> CodeResult:
+                       assets_dir: Path | None = None, instructions: str = "",
+                       on_text: Callable[[str], None] | None = None,
+                       on_restart: Callable[[], None] | None = None) -> CodeResult:
         """Write scene code from scratch for a shot, following the user's extra `instructions` if any."""
         text = self.brief(project, shot, settings)
         if instructions.strip():
             text += f"\n\nAdditional instructions for this version:\n{instructions.strip()}"
         text += "\n\nWrite the complete code for this shot."
-        return await self._ask(shot, self._content(shot, text, assets_dir))
+        return await self._ask(shot, self._content(shot, text, assets_dir), on_text, on_restart)
 
     async def revise(self, project: Project, shot: Shot, settings: RenderSettings, code: str,
-                     feedback: str, assets_dir: Path | None = None) -> CodeResult:
+                     feedback: str, assets_dir: Path | None = None,
+                     on_text: Callable[[str], None] | None = None,
+                     on_restart: Callable[[], None] | None = None) -> CodeResult:
         """Change existing code according to the user's feedback."""
         text = self._with_code(project, shot, settings, code, f"Revise the code as follows:\n{feedback.strip()}")
-        return await self._ask(shot, self._content(shot, text, assets_dir))
+        return await self._ask(shot, self._content(shot, text, assets_dir), on_text, on_restart)
 
     async def repair(self, project: Project, shot: Shot, settings: RenderSettings, code: str,
-                     error_log: str) -> CodeResult:
+                     error_log: str, on_text: Callable[[str], None] | None = None) -> CodeResult:
         """Fix code that failed to render, given the renderer's error output."""
         instruction = ("Rendering this code failed. Fix the error while keeping the intended scene and motion.\n\n"
                        f"Renderer output (tail):\n```\n{error_log.strip()[-6000:]}\n```")
         text = self._with_code(project, shot, settings, code, instruction)
-        return await self._ask(shot, text)
+        return await self._ask(shot, text, on_text)
 
     def _content(self, shot: Shot, text: str, assets_dir: Path | None) -> str | list[dict]:
         """The user message: reference images first (when the LLM can see images), then the text."""
@@ -404,18 +451,26 @@ class CodeGenerator:
         return (f"{self.brief(project, shot, settings)}\n\nCurrent code:\n```{lang}\n{code.strip()}\n```\n\n"
                 f"{instruction}\n\nReply with the complete updated code, not a diff.")
 
-    async def _ask(self, shot: Shot, content: str | list[dict]) -> CodeResult:
+    async def _ask(self, shot: Shot, content: str | list[dict],
+                   on_text: Callable[[str], None] | None = None,
+                   on_restart: Callable[[], None] | None = None) -> CodeResult:
         system = self.system(shot.engine, shot)
+        llm = self.llm
+        llm.last_usage = None
         try:
-            reply = await self.llm.complete(system, [{"role": "user", "content": content}])
+            reply = await llm.complete(system, [{"role": "user", "content": content}], on_text=on_text,
+                                       on_restart=on_restart)
         except ReasoningExhausted:
             # One retry with the lowest effort and an explicit instruction to stop planning and write code.
+            if on_restart is not None:
+                on_restart()
             if isinstance(content, str):
                 content = f"{content}\n\n{RETRY_NOTE}"
             else:
                 content = [*content, {"type": "text", "text": RETRY_NOTE}]
-            reply = await self.llm.complete(system, [{"role": "user", "content": content}], effort="low")
-        return extract_code(reply, shot.engine)
+            reply = await llm.complete(system, [{"role": "user", "content": content}], effort="low",
+                                       on_text=on_text, on_restart=on_restart)
+        return extract_code(reply, shot.engine, usage=llm.last_usage)
 
     async def aclose(self) -> None:
         await self.llm.aclose()

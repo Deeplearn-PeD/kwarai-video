@@ -12,3 +12,7 @@ wheels/
 # Local config / secrets
 .env
 .pytest_cache/
+
+# graphify build cache (the graph itself is committed)
+graphify-out/cache/
+graphify-out/.graphify_*

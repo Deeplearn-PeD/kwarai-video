@@ -1,0 +1,8 @@
+{% if error %}<p class="bad-text"><small>{{ error }}</small></p>{% endif %}
+{% if log %}<pre class="tail">{{ log }}</pre>{% endif %}
+{% if image %}
+<figure class="still">
+  <img src="{{ image }}" alt="Preview of frame {{ frame }}">
+  <figcaption><small class="muted">Frame {{ frame }} at half resolution</small></figcaption>
+</figure>
+{% endif %}

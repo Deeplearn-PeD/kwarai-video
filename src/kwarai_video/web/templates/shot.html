@@ -13,13 +13,19 @@
 {% set base = '/p/' ~ project.slug ~ '/shots/' ~ shot.id %}
 {% if shot.engine.is_code %}
 <nav class="tabs" role="tablist">
-  <a href="#shot" role="tab" data-tab="shot">Shot</a>
-  <a href="#code" role="tab" data-tab="code">Code <small class="muted">{{ shot.engine.code_ext }}</small></a>
+  <a href="#shot" role="tab" data-tab="shot" aria-controls="shot-panel" aria-selected="true">Shot</a>
+  <a href="#code" role="tab" data-tab="code" aria-controls="code-panel" aria-selected="false">Code <small class="muted">{{ shot.engine.code_ext }}</small></a>
 </nav>
 {% endif %}
-<div class="grid shot-layout" data-panel="shot">
+<div class="grid shot-layout" data-panel="shot" id="shot-panel">
   <section>
+    {% if unknown %}
+    <div class="flash warn"><strong>This shot has {{ unknown | length }} key(s) in <code>project.yaml</code> that this version does not know:</strong>
+      {{ unknown | join(', ') }}. They are kept as they are; if one is a misspelt field, rename it in the file.</div>
+    {% endif %}
     <form method="post" action="{{ base }}" id="shot-form">
+      {#- `rev` tells the server which state of the shot the form was filled in from. -#}
+      <input type="hidden" name="rev" value="{{ rev }}">
       <div class="grid two">
         <label>Title <input name="title" value="{{ shot.title }}"></label>
         <label>Engine
@@ -42,13 +48,33 @@
       <input type="hidden" name="auto_repair_present" value="1">
       <label class="check"><input type="checkbox" role="switch" name="auto_repair" {{ 'checked' if shot.auto_repair }}>
         <span>Auto-repair <small class="muted">(if a render fails, send the error to the LLM and retry with its fix)</small></span></label>
-      <p class="muted"><small>Scene code: {% if code.strip() %}{{ code.count('\n') + 1 }} lines in <code>scenes/{{ shot.id ~ shot.engine.code_ext }}</code>{% else %}none yet{% endif %}.
+      <p class="muted"><small>Scene code: <span id="code-note-text">{% if code.strip() %}{{ code.count('\n') + 1 }} lines in <code>scenes/{{ shot.id ~ shot.engine.code_ext }}</code>{% else %}none yet{% endif %}</span>.
         <a href="#code" data-tab="code">Open the Code tab</a> to view, edit or generate it.</small></p>
+      {% else %}
+      <label>Prompt <small class="muted">(sent to Seedance; refer to media as “Image 1”, “Video 1”, “Audio 1” in the order listed below)</small>
+        <textarea name="prompt" rows="6" placeholder="Describe the subject, action, camera movement, lighting and style…">{{ shot.prompt }}</textarea>
+      </label>
+      <div class="grid two">
+        <label>Generation mode
+          <select name="mode">
+            {% for m in ShotMode %}<option value="{{ m.value }}" {{ 'selected' if shot.mode == m }}>{{ MODE_LABELS[m] }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="check" {% if idx == 0 %}title="The first shot has no previous shot"{% endif %}>
+          <input type="checkbox" role="switch" name="continue_from_previous" {{ 'checked' if shot.continue_from_previous }} {{ 'disabled' if idx == 0 }}>
+          Continue from previous shot <small class="muted">(uses its last frame as this shot's first frame)</small>
+        </label>
+      </div>
+      <details>
+        <summary>Output parameters <small class="muted">(override project defaults)</small></summary>
+        {{ params_fields(shot.params, inherit=True, effective=effective) }}
+      </details>
+      {% endif %}
       <label>Notes <textarea name="notes" rows="2">{{ shot.notes }}</textarea></label>
       <button type="submit">Save shot</button>
     </form>
 
-
+    {% if shot.engine.is_code %}
     <section id="assets">
       <h4>Scene assets</h4>
       <p class="muted"><small>3D models, textures, HDRIs and fonts are loaded by the generated code, by name.
@@ -68,18 +94,18 @@
         <form method="post" action="{{ base }}/assets/{{ a.id }}" class="asset-form">
           <div class="grid asset-fields">
             <input name="name" value="{{ a.name }}" aria-label="Name used in code" title="Name used in code" required>
-            <select name="role" aria-label="Role">
+            <select name="role" aria-label="Role of {{ a.name }}">
               {% for r in AssetRole %}{% if asset_fits(r, a.file) %}
                 <option value="{{ r.value }}" {{ 'selected' if a.role == r }}>{{ ASSET_ROLE_LABELS[r] }}</option>
               {% endif %}{% endfor %}
             </select>
           </div>
-          <input name="note" value="{{ a.note }}" placeholder="What it is and how to use it, e.g. “the hero robot, faces the camera, walk cycle in clip Walk”">
+          <input name="note" value="{{ a.note }}" placeholder="What it is and how to use it, e.g. “the hero robot, faces the camera, walk cycle in clip Walk”" aria-label="Note for the LLM about {{ a.name }}">
           <small class="muted">{{ a.file }}{% if a.info %} · {{ a.info }}{% endif %}</small>
           <button class="outline small">Save</button>
         </form>
         <div class="actions">
-          <form method="post" action="{{ base }}/assets/{{ a.id }}/delete"><button class="outline secondary small" title="Remove from shot">✕</button></form>
+          <form method="post" action="{{ base }}/assets/{{ a.id }}/delete"><button class="outline secondary small" title="Remove from shot" aria-label="Remove {{ a.name }} from the shot">✕</button></form>
         </div>
       </div>
       {% endfor %}
@@ -111,33 +137,13 @@
       </div>
     </section>
     {% else %}
-      <label>Prompt <small class="muted">(sent to Seedance; refer to media as “Image 1”, “Video 1”, “Audio 1” in the order listed below)</small>
-        <textarea name="prompt" rows="6" placeholder="Describe the subject, action, camera movement, lighting and style…">{{ shot.prompt }}</textarea>
-      </label>
-      <div class="grid two">
-        <label>Generation mode
-          <select name="mode">
-            {% for m in ShotMode %}<option value="{{ m.value }}" {{ 'selected' if shot.mode == m }}>{{ MODE_LABELS[m] }}</option>{% endfor %}
-          </select>
-        </label>
-        <label class="check" {% if idx == 0 %}title="The first shot has no previous shot"{% endif %}>
-          <input type="checkbox" role="switch" name="continue_from_previous" {{ 'checked' if shot.continue_from_previous }} {{ 'disabled' if idx == 0 }}>
-          Continue from previous shot <small class="muted">(uses its last frame as this shot's first frame)</small>
-        </label>
-      </div>
-      <details>
-        <summary>Output parameters <small class="muted">(override project defaults)</small></summary>
-        {{ params_fields(shot.params, inherit=True, effective=effective) }}
-      </details>
-      <label>Notes <textarea name="notes" rows="2">{{ shot.notes }}</textarea></label>
-      <button type="submit">Save shot</button>
-    </form>
-
     <section id="media">
       <h4>Seed media</h4>
       {% if shot.mode == ShotMode.TEXT %}<p class="muted">Text-only mode. Adding media switches the shot to reference mode.</p>{% endif %}
+      <div class="media-list" data-sortable data-sort-url="{{ base }}/media/order" data-sort-id="data-media-id">
       {% for m in shot.media %}
-      <div class="media-item">
+      <div class="media-item" data-media-id="{{ m.id }}">
+        <button type="button" class="drag-handle" aria-label="Drag to reorder the media (this numbers them as Image 1, 2…)" title="Drag to reorder">⋮⋮</button>
         <div class="media-thumb">
           {% if m.source == MediaSource.FILE %}
             {% set src = '/files/' ~ project.slug ~ '/assets/' ~ quote(m.value) %}
@@ -153,7 +159,7 @@
           <strong>{{ labels.get(m.id, m.kind.value) }}</strong> · <small>{{ m.display_name }}</small><br>
           <small class="muted">{{ m.source.value }}{% if m.source != MediaSource.FILE %}: {{ m.value|truncate(60) }}{% endif %}</small>
           <form method="post" action="{{ base }}/media/{{ m.id }}/role" class="inline">
-            <select name="role" onchange="this.form.submit()" aria-label="Role">
+            <select name="role" onchange="this.form.submit()" aria-label="Role of {{ m.display_name }}">
               {% for r in Role %}{% if (m.kind == MediaKind.IMAGE and r in [Role.FIRST_FRAME, Role.LAST_FRAME, Role.REFERENCE_IMAGE]) or (m.kind == MediaKind.VIDEO and r == Role.REFERENCE_VIDEO) or (m.kind == MediaKind.AUDIO and r == Role.REFERENCE_AUDIO) %}
                 <option value="{{ r.value }}" {{ 'selected' if m.role == r }}>{{ ROLE_LABELS[r] }}</option>
               {% endif %}{% endfor %}
@@ -161,12 +167,13 @@
           </form>
         </div>
         <div class="actions">
-          <form method="post" action="{{ base }}/media/{{ m.id }}/move"><input type="hidden" name="direction" value="up"><button class="outline small" {{ 'disabled' if loop.first }}>↑</button></form>
-          <form method="post" action="{{ base }}/media/{{ m.id }}/move"><input type="hidden" name="direction" value="down"><button class="outline small" {{ 'disabled' if loop.last }}>↓</button></form>
-          <form method="post" action="{{ base }}/media/{{ m.id }}/delete"><button class="outline secondary small">✕</button></form>
+          <form method="post" action="{{ base }}/media/{{ m.id }}/move"><input type="hidden" name="direction" value="up"><button class="outline small" {{ 'disabled' if loop.first }} aria-label="Move {{ m.display_name }} up">↑</button></form>
+          <form method="post" action="{{ base }}/media/{{ m.id }}/move"><input type="hidden" name="direction" value="down"><button class="outline small" {{ 'disabled' if loop.last }} aria-label="Move {{ m.display_name }} down">↓</button></form>
+          <form method="post" action="{{ base }}/media/{{ m.id }}/delete"><button class="outline secondary small" aria-label="Remove {{ m.display_name }}">✕</button></form>
         </div>
       </div>
       {% endfor %}
+      </div>
 
       <div class="grid two">
         <article>
@@ -195,27 +202,35 @@
     {% endif %}
   </section>
 
-  <aside>
+  <aside sse-connect="{{ base }}/events">
     <article>
       <header class="row spread"><strong>Check &amp; request preview</strong>
-        <button class="outline small" hx-get="{{ base }}/preview" hx-target="#preview">Refresh</button></header>
-      <div id="preview" hx-get="{{ base }}/preview" hx-trigger="load">Loading…</div>
+        <button class="outline small" hx-get="{{ base }}/preview" hx-target="#preview" hx-swap="morph:innerHTML">Refresh</button></header>
+      {#- Checks what the form currently holds (it is sent along with each refresh, debounced while typing), so
+          problems show up before anything is saved or generated. -#}
+      <div id="preview" hx-get="{{ base }}/preview" hx-include="#shot-form"
+           hx-trigger="load, change from:#shot-form, input delay:600ms from:#shot-form" hx-swap="morph:innerHTML">Loading…</div>
     </article>
     <article>
       <header class="row spread"><strong>Takes</strong>
+        {#- Generate saves the shot form first (it is sent along), so what you see is what is generated. -#}
         {% if shot.engine.is_code %}
-        <button hx-post="{{ base }}/generate" hx-target="#runs" hx-confirm="Render this shot with {{ shot.engine.value }}? Save your edits first.{{ ' The LLM will write the code first.' if not code.strip() }}">Render</button>
+        <button hx-post="{{ base }}/generate" hx-include="#shot-form" hx-target="#runs" hx-swap="morph:innerHTML" hx-disabled-elt="this"
+                hx-confirm="Render this shot with {{ shot.engine.value }}?{{ ' The LLM will write the code first.' if not code.strip() }}">Render</button>
         {% else %}
-        <button hx-post="{{ base }}/generate" hx-target="#runs" hx-confirm="Send this shot to Seedance? Save your edits first. This uses API credits.">Generate</button>
+        <button hx-post="{{ base }}/generate" hx-include="#shot-form" hx-target="#runs" hx-swap="morph:innerHTML" hx-disabled-elt="this"
+                hx-confirm="Send this shot to Seedance? This uses API credits.">Generate</button>
         {% endif %}
       </header>
-      <div id="runs" hx-get="{{ base }}/runs" hx-trigger="load">Loading…</div>
+      {#- Refreshed as soon as a run changes (a stream of events), and morphed in place so a take being
+          played is not interrupted. A slow poll covers a dropped stream. -#}
+      <div id="runs" hx-get="{{ base }}/runs" hx-trigger="load, sse:runs, every 20s" hx-swap="morph:innerHTML">Loading…</div>
     </article>
   </aside>
 </div>
 
 {% if shot.engine.is_code %}
-<section class="code-panel" data-panel="code" id="code" hidden>
+<section class="code-panel" data-panel="code" id="code-panel" hidden>
   <div class="row spread code-toolbar">
     <span><strong>Scene code</strong> <code>scenes/{{ shot.id ~ shot.engine.code_ext }}</code>
       <small id="code-status" class="muted">{{ 'Saved' if code.strip() else 'No code yet' }}</small></span>
@@ -224,7 +239,7 @@
       <button type="submit" form="code-form" id="code-save" class="small">Save code</button>
     </span>
   </div>
-  <div class="code-layout{{ ' with-preview' if shot.engine == Engine.THREEJS }}">
+  <div class="code-layout with-preview">
     <form method="post" action="{{ base }}/code" id="code-form" autocomplete="off">
       <input type="hidden" name="version" value="{{ editor_config.version }}" id="code-version">
       <div id="code-notice" class="flash warn" hidden></div>
@@ -233,49 +248,51 @@
       <div id="monaco" class="monaco-host" hidden data-config='{{ editor_config | tojson }}'></div>
       <script type="application/json" id="code-initial">{{ code | tojson }}</script>
     </form>
-    {% if shot.engine == Engine.THREEJS %}
     <aside>
+      {% if shot.engine == Engine.THREEJS %}
       <article>
         <header class="row spread"><strong>Live preview</strong>
           <button class="outline small" type="button" onclick="const f = document.getElementById('live'); f.src = f.src">Reload</button></header>
         {% if code.strip() %}<iframe id="live" class="live" src="{{ base }}/threejs/live" title="Three.js live preview" loading="lazy"></iframe>
-        {% else %}<p class="muted">The preview appears once the shot has code.</p>{% endif %}
-        <small class="muted">Runs the saved code in real time and reloads after each save. The final render is frame-exact.</small>
+        {% else %}<p class="muted" id="live-placeholder">The preview appears once the shot has code.</p>{% endif %}
+        <small class="muted">Runs the saved code in real time, with play/pause and a scrubber, and reloads after each save. The final render is frame-exact.</small>
       </article>
+      {% elif shot.engine == Engine.BLENDER %}
+      <article class="still-preview">
+        <header class="row spread"><strong>Preview frame</strong>
+          <span class="row">
+            <input type="number" id="preview-frame-no" value="{{ ((effective_render.frame_count // 2) + 1) if effective_render else 1 }}"
+                   min="1" max="{{ effective_render.frame_count if effective_render else 1 }}" aria-label="Frame number to preview">
+            <button type="button" class="outline small" id="preview-go" data-url="{{ base }}/code/preview-frame">Render</button>
+          </span>
+        </header>
+        <div id="preview-frame">
+          <p class="muted"><small>One half-size frame of the saved code (a few seconds), to check framing and lighting without a full render. Saves the editor first.</small></p>
+        </div>
+      </article>
+      {% endif %}
     </aside>
-    {% endif %}
   </div>
   <article class="codegen">
-      <form method="post" action="{{ base }}/code/generate" id="codegen-form"
-            onsubmit="if (this.dataset.busy) return false; if (window.kwCodeDirty && !confirm('You have unsaved code changes, and the LLM answer will replace them. Continue?')) return false; this.dataset.busy = '1'; const b = this.querySelector('button[type=submit]'); b.setAttribute('aria-busy', 'true'); b.textContent = 'Waiting for the LLM… (this can take several minutes)'; setTimeout(() => b.disabled = true);">
-        <label>Ask the LLM <small class="muted">({{ status.llm_model }}; {% if code.strip() %}describe changes to the current code, or leave empty to rewrite it from scratch from the prompt{% else %}the code is written from the shot's prompt; add extra instructions here if you like{% endif %})</small>
-          <textarea name="feedback" rows="2" placeholder="e.g. make the camera orbit slower, add fog, use warmer light…"></textarea>
-        </label>
-        <button type="submit" class="secondary" {{ 'disabled' if not status.llm }}>{{ 'Revise code' if code.strip() else 'Generate with LLM' }}</button>
-        <small class="muted">The LLM's answer replaces the code in the editor.</small>
-      </form>
-    </article>
+    {#- The LLM works in the background; the reply streams in below and lands in the editor when it is done. -#}
+    <form method="post" action="{{ base }}/code/generate" id="codegen-form">
+      <label>Ask the LLM <small class="muted">({{ status.llm_model }}; {% if code.strip() %}describe changes to the current code, or leave empty to rewrite it from scratch from the prompt{% else %}the code is written from the shot's prompt; add extra instructions here if you like{% endif %})</small>
+        <textarea name="feedback" rows="2" placeholder="e.g. make the camera orbit slower, add fog, use warmer light…"></textarea>
+      </label>
+      <span class="row">
+        <button type="submit" class="secondary" id="codegen-go" {{ 'disabled' if not status.llm }}>{{ 'Revise code' if code.strip() else 'Generate with LLM' }}</button>
+        <button type="button" class="secondary small" id="codegen-cancel" hidden>Cancel</button>
+      </span>
+      <small class="muted">Runs in the background: you can leave the Code tab. Without JavaScript the reply appears in the editor once it is ready.</small>
+    </form>
+    <div id="llm" class="llm" {% if not (job and job.state == 'running') %}hidden{% endif %}
+         data-job="{{ job.id if job and job.state == 'running' else '' }}" data-jobs-url="{{ base }}/code/jobs">
+      <div class="row spread"><small id="llm-status" class="muted">{{ 'The LLM is working…' if job and job.state == 'running' else '' }}</small>
+        <small id="llm-clock" class="muted"></small></div>
+      <pre id="llm-stream">{{ job.text if job else '' }}</pre>
+    </div>
+  </article>
 </section>
 <script src="/static/code-editor.js" defer></script>
 {% endif %}
-<script>
-  // Shot / Code tabs, driven by the URL hash (#code opens the editor; anything else shows the shot).
-  (function () {
-    const tabs = document.querySelectorAll('[data-tab]');
-    if (!document.querySelector('[data-panel="code"]')) return;
-    function show() {
-      const name = location.hash === '#code' ? 'code' : 'shot';
-      document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== name);
-      document.querySelectorAll('nav.tabs [data-tab]').forEach(t => t.setAttribute('aria-selected', t.dataset.tab === name));
-      if (name === 'code') window.scrollTo(0, 0);
-    }
-    tabs.forEach(t => t.addEventListener('click', (e) => {
-      if (t.dataset.tab === 'code') { e.preventDefault(); history.replaceState(null, '', '#code'); }
-      else { e.preventDefault(); history.replaceState(null, '', location.pathname + location.search); }
-      show();
-    }));
-    window.addEventListener('hashchange', show);
-    show();
-  })();
-</script>
 {% endblock %}

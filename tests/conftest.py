@@ -25,7 +25,8 @@ def make_image(path: Path, size=(640, 360), color=(200, 50, 50)) -> Path:
     return path
 
 
-def make_video(path: Path, seconds=2, size="640x360", fps=24, color="blue", audio=False) -> Path:
+def make_video(path: Path, seconds: float = 2, size: str = "640x360", fps: int = 24, color: str = "blue",
+               audio: bool = False) -> Path:
     cmd = ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c={color}:s={size}:r={fps}:d={seconds}"]
     if audio:
         cmd += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}", "-shortest"]
