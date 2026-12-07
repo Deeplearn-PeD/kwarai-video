@@ -1,3 +1,5 @@
+# bpy and mathutils only exist inside Blender, where this file runs:
+# pyright: reportMissingImports=false
 """Runs inside Blender: `blender -b --factory-startup -P blender_harness.py -- job.json`.
 
 Starts from an empty scene, executes the generated scene script, enforces the output settings and renders the
@@ -55,8 +57,9 @@ random.seed(kw["seed"])
 with open(job["script"], encoding="utf-8") as fh:
     source = fh.read()
 try:
-    exec(compile(source, "scene.py", "exec"), {"__name__": "__main__", "bpy": bpy, "KW": dict(kw, assets=dict(kw["assets"]))})
-except Exception:
+    namespace = {"__name__": "__main__", "bpy": bpy, "KW": dict(kw, assets=dict(kw["assets"]))}
+    exec(compile(source, "scene.py", "exec"), namespace)
+except Exception:  # noqa: BLE001 - anything the scene script raises is a render failure
     print("KWARAI: the scene script raised an exception:", file=sys.stderr)
     traceback.print_exc()
     sys.exit(1)
@@ -101,7 +104,8 @@ def animated(objects):
 def describe(kind, name, objects):
     meshes = [o for o in objects if o.type == "MESH"]
     return {"kind": kind, "name": name, "objects": len(objects), "meshes": len(meshes),
-            "materials": len({s.material.name for o in objects for s in getattr(o, "material_slots", []) if s.material}),
+            "materials": len({s.material.name for o in objects
+                              for s in getattr(o, "material_slots", []) if s.material}),
             "bounds": bounds(objects), "animated": animated(objects)}
 
 
@@ -246,6 +250,24 @@ if scene.camera is None:
               file=sys.stderr)
         sys.exit(1)
     scene.camera = cameras[0]
+
+if job.get("preview"):
+    # One still frame at a reduced size and sample count, for a quick look in the Code tab.
+    p = job["preview"]
+    scene.frame_set(p["frame"])
+    r = scene.render
+    r.resolution_percentage = p["scale"]
+    if kw["engine"] == "cycles":
+        scene.cycles.samples = p["samples"]
+    elif kw["engine"] == "eevee":
+        try:
+            scene.eevee.taa_render_samples = p["samples"]
+        except AttributeError:
+            pass
+    r.filepath = p["path"]
+    bpy.ops.render.render(write_still=True)
+    print(f"KWARAI: wrote preview frame {p['frame']} to {p['path']}", flush=True)
+    sys.exit(0)
 
 print(f"KWARAI: rendering {scene.frame_end - scene.frame_start + 1} frames "
       f"at {kw['width']}x{kw['height']} with {scene.render.engine}", flush=True)

@@ -5,7 +5,11 @@ import httpx2
 import pytest
 
 from kwarai_video.codegen import (
-    AnthropicCompatibleLLM, CodegenError, brief, extract_code, system_prompt,
+    AnthropicCompatibleLLM,
+    CodegenError,
+    brief,
+    extract_code,
+    system_prompt,
 )
 from kwarai_video.models import Engine, Project, RenderSettings, Shot
 
@@ -54,6 +58,71 @@ async def test_generator_generate_and_repair_messages():
     system, messages = llm.calls[1]
     assert "Three.js" in system
     assert "TypeError: boom" in messages[0]["content"] and "rotation.y" in messages[0]["content"]
+    assert first.usage == {"input_tokens": 100, "output_tokens": 50}  # for cost tracking per take
+
+
+async def test_transient_errors_are_retried_and_the_reply_streams():
+    calls = {"n": 0}
+
+    def handler(request: httpx2.Request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx2.Response(529, json={"type": "error", "error": {"type": "overloaded_error",
+                                                                 "message": "Overloaded"}},
+                                headers={"retry-after": "0"})
+        return httpx2.Response(200, content=_sse("hello"), headers={"content-type": "text/event-stream"})
+
+    llm = _llm_with(handler, api_key="k", base_url="https://api.minimax.io/anthropic", model="MiniMax-M4",
+                    retry_delay=0.01)
+    chunks, restarts = [], []
+    reply = await llm.complete("sys", [{"role": "user", "content": "hi"}], on_text=chunks.append,
+                               on_restart=lambda: restarts.append(1))
+    assert reply == "hello" and calls["n"] == 2
+    assert chunks == ["hello"] and restarts == [1]
+    assert llm.last_usage == {"input_tokens": 5, "output_tokens": 9}
+    await llm.aclose()
+
+
+async def test_connection_errors_are_retried_too():
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx2.ConnectError("boom", request=request)
+        return httpx2.Response(200, content=_sse("ok"), headers={"content-type": "text/event-stream"})
+
+    llm = _llm_with(handler, api_key="k", base_url="", model="claude-opus-5-5", retry_delay=0.01)
+    assert await llm.complete("sys", [{"role": "user", "content": "hi"}]) == "ok"
+    assert calls["n"] == 2
+
+
+async def test_gives_up_after_max_retries():
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        return httpx2.Response(503, json={"type": "error", "error": {"type": "api_error", "message": "down"}})
+
+    llm = _llm_with(handler, api_key="k", base_url="", model="claude-opus-5-5", max_retries=2, retry_delay=0.01)
+    with pytest.raises(CodegenError, match="503"):
+        await llm.complete("sys", [{"role": "user", "content": "hi"}])
+    assert calls["n"] == 3
+
+
+async def test_client_errors_are_not_retried():
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        return httpx2.Response(401, json={"type": "error", "error": {"type": "authentication_error",
+                                                                      "message": "bad key"}})
+
+    llm = _llm_with(handler, api_key="bad", base_url="https://api.minimax.io/anthropic", model="MiniMax-M4",
+                    retry_delay=0.01)
+    with pytest.raises(CodegenError, match="401"):
+        await llm.complete("sys", [{"role": "user", "content": "hi"}])
+    assert calls["n"] == 1
 
 
 def _sse(text: str) -> bytes:
@@ -168,7 +237,8 @@ def test_background_video_prompt_for_blender_only():
                        info="video 1920x1080 px, 24 fps, 6.0 s", note="static camera at eye level, sun from the left")
     shot = Shot(engine=Engine.BLENDER, prompt="a robot walks past", assets=[plate])
     text = brief(Project(name="P"), shot, RenderSettings())
-    assert "Background video" in text and "`street` (street.mp4; video 1920x1080 px" in text and "sun from the left" in text
+    assert "Background video" in text and "`street` (street.mp4; video 1920x1080 px" in text
+    assert "sun from the left" in text
     gen = CodeGenerator(FakeLLM())
     assert BLENDER_BACKGROUND in gen.system(Engine.BLENDER, shot) and "is_shadow_catcher" in BLENDER_BACKGROUND
     assert BLENDER_BACKGROUND not in gen.system(Engine.BLENDER, Shot(engine=Engine.BLENDER))

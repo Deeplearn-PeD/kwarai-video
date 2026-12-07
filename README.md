@@ -35,24 +35,38 @@ shots you also need:
 - **Three.js shots:** `uv sync --extra threejs && uv run playwright install chromium`. Three.js is loaded from a
   CDN (`THREEJS_CDN`, `THREEJS_VERSION`), so rendering needs network access to it.
 
-The status bar at the top of every page shows what is configured.
+The interface itself works offline: its libraries are bundled. Only the code editor (Monaco) and Three.js come
+from a CDN; without network access the editor falls back to a plain text area.
+
+The status bar at the top of every page shows what is configured and refreshes itself, and lists runs that are
+in progress (with a link to their shot).
+
+Settings are read from environment variables or a `.env` file, looked for in the current directory and then in
+`~/.config/kwarai-video/.env`; `KW_ENV_FILE` points at a specific file. The footer of every page says which file
+was read.
 
 ## Code-driven 3D shots (Blender and Three.js)
 
 Pick the engine in the shot editor, or set **Engine for new shots** in the project defaults. Then:
 
 1. **Describe the shot** in the prompt: objects, motion, camera move, lighting, materials. The project's
-   **visual style** notes and the shot's script excerpt are sent along, to keep shots consistent.
-2. Open the shot's **Code** tab. **Generate with LLM** writes the scene code into `scenes/<shot>.py` (Blender) or
-   `scenes/<shot>.js` (Three.js). The tab has a full code editor (Monaco, the editor of VS Code) with syntax
-   highlighting and completions for the Blender API (`bpy.data.`, `bpy.ops.mesh.`, `KW[...]`), every `THREE.*`
-   class, and the shot's asset names. **Ctrl+S** saves without reloading the page. To change the code with the
-   LLM, type feedback ("slower camera, add fog") and click **Revise code**.
-3. Three.js shots get a **live preview** next to the editor; it runs the saved code and reloads after each save.
+   **visual style** notes and the shot's script excerpt are sent along, to keep shots consistent. The
+   **Check & request preview** panel follows the form as you type, so problems show before anything is spent.
+2. Open the shot's **Code** tab. **Generate with LLM** asks the LLM for the scene code in the background: the reply
+   streams into the tab while it is written, you can keep working or cancel, and the editor takes the code when
+   it is complete. It lands in `scenes/<shot>.py` (Blender) or `scenes/<shot>.js` (Three.js). The tab has a full
+   code editor (Monaco, the editor of VS Code) with syntax highlighting and completions for the Blender API
+   (`bpy.data.`, `bpy.ops.mesh.`, `KW[...]`), every `THREE.*` class, and the shot's asset names. **Ctrl+S** saves
+   without reloading the page. To change the code with the LLM, type feedback ("slower camera, add fog") and
+   click **Revise code**.
+3. Next to the editor, Three.js shots get a **live preview** that runs the saved code in real time (with
+   play/pause and a scrubber) and reloads after each save. Blender shots get **Preview frame**: one half-size
+   frame of the saved code, rendered in a few seconds, to check framing and lighting without a full render.
 4. **Render** produces a take. If the shot has no code yet, the LLM writes it first. If rendering fails and
    **Auto-repair** is on, the error output goes back to the LLM and the fixed code is rendered, up to
    `MAX_REPAIRS` times. The fix is saved to the scene file. Each take keeps the exact code it rendered and the
-   render log.
+   render log. While a take is being rendered, the **Takes** panel shows its progress and the tail of its log,
+   and updates by itself the moment something changes.
 
 Render settings (resolution, aspect ratio, duration up to 120 s, fps, seed, and the Blender engine and samples)
 have project defaults and per-shot overrides, like the Seedance parameters.
@@ -147,7 +161,31 @@ The system prompts in `src/kwarai_video/codegen.py` define what the generated co
   offline render calls `update` for each frame time and never drops frames. Add-ons can be imported from
   `three/addons/...`.
 
-## Things to know about Seedance 2.0
+## Keeping your work safe
+
+- **Nothing is deleted for good at once.** Projects, shots and takes go to a trash folder (`.trash/`, in the
+  workspace for projects and in the project for shots and takes). The message that confirms a deletion has an
+  **Undo** button, and every list has a **Trash** section with **Restore** until you empty it. Restoring a shot
+  puts it back at its position with its takes and scene code.
+- **One run per shot.** Starting a run for a shot that already has one in progress is refused, so a double click
+  or a second browser tab cannot pay for the same generation twice.
+- **Generate saves the form first.** The Generate and Render buttons send the shot form along, so what you see
+  in the editor is what is generated. A form that was filled in from a page since changed elsewhere (another
+  tab, or an edit to `project.yaml`) is refused rather than overwriting that change; reload the page.
+- **A paid take is not lost on a network error.** Downloads are retried with backoff. If they still fail, the
+  take keeps the address of its video and gets a **Retry download** button; ModelArk hosts the file for about
+  24 h.
+- **Transient LLM errors are retried** (rate limits, overloaded or unavailable servers, connection errors).
+- **A mistake in `project.yaml` is shown, not hidden or undone.** A file that cannot be read is listed under
+  **Needs fixing** on the index page, with the reason. Keys this version does not know (a misspelt field, say)
+  are kept as they are when the project is saved, and the project page points them out.
+
+## The storyboard
+
+The project page shows every shot as a card with the last frame of its selected take and its length, and the
+Export section the total length of the film. Drag the handle on a card (or use the arrow buttons) to reorder
+shots; the order of a shot's seed media, which numbers them as "Image 1", "Video 1"..., can be changed the same
+way. The ◐ button in the header switches between a light and a dark theme; the choice is remembered.
 
 ## Things to know about Seedance 2.0
 
@@ -164,12 +202,15 @@ Projects live in `KWARAI_WORKSPACE` (default `~/kwarai-projects`) as plain folde
 ```
 my-film/
   project.yaml                 # the spec: script, defaults, shots, media, selected takes
-  assets/                      # imported seed files
-  assets/                      # also scene assets: models, textures, HDRIs, fonts, references, soundtracks
+  assets/                      # imported seed files, and scene assets: models, textures, HDRIs, fonts, references, soundtracks
   scenes/<shot>.py | .js       # LLM-written (and hand-edited) code for Blender / Three.js shots
   renders/<shot>/<run>/        # task.json, video.mp4, last_frame.jpg (+ scene code and render.log for 3D takes)
+  renders/<shot>/preview.png   # the last still preview of a Blender shot
+  .trash/                      # deleted shots and takes, until the trash is emptied
   exports/final.mp4
 ```
+
+Add `.trash/` to `.gitignore` in projects you version.
 
 You can edit `project.yaml` directly:
 
@@ -219,12 +260,21 @@ A code-driven shot looks like this in `project.yaml`:
 In-flight Seedance tasks are recorded in `task.json`. If the app restarts, it resumes polling them. Local renders
 interrupted by a restart are marked failed and need to be re-run.
 
+`task.json` also records what a take used: the parameters, the exact prompt, the address of the video, and the
+tokens spent by ModelArk or the LLM (shown on the take).
+
 ## Development
 
 ```bash
-uv run pytest
+uv run pytest          # no API calls: ModelArk is mocked, the LLM and renderers are fakes
+uv run ruff check .    # lint
+uv run pyright         # type-check
 ```
 
 Tests mock the ModelArk API with `respx` and use a fake LLM and renderer, so no API calls or credits are used.
 `tests/test_renderers.py` also renders real scenes with Blender and headless Chromium when they are installed,
-and skips those tests otherwise.
+and skips those tests otherwise. CI installs Chromium so the Three.js path is always exercised.
+
+The web layer is `src/kwarai_video/web/`: `app.py` wires the services, `routes/` holds one module per area
+(projects, shots, media, scene code, assets, takes, files), and `static/` the browser code along with the bundled
+libraries in `static/vendor/` (see `LICENSES.md` there).

@@ -5,10 +5,15 @@
 {% block crumbs %}<small><a href="/">Projects</a> › {{ project.name }}</small>{% endblock %}
 {% block content %}
 <h2>{{ project.name }}</h2>
+{% if unknown %}
+<div class="flash warn"><strong><code>project.yaml</code> has {{ unknown | length }} key(s) this version does not know:</strong>
+  {{ unknown | join(', ') }}. They are kept as they are; if one is a misspelt field, rename it in the file.</div>
+{% endif %}
 
 <details {{ 'open' if not project.shots }}>
   <summary><strong>Project details &amp; script</strong></summary>
   <form method="post" action="/p/{{ project.slug }}/meta">
+    <input type="hidden" name="rev" value="{{ prev }}">
     <div class="grid two">
       <label>Name <input name="name" value="{{ project.name }}"></label>
       <label>Description <input name="description" value="{{ project.description }}"></label>
@@ -27,6 +32,7 @@
 <details>
   <summary><strong>Defaults</strong> <small class="muted">(engine for new shots, Seedance parameters, 3D render settings)</small></summary>
   <form method="post" action="/p/{{ project.slug }}/defaults">
+    <input type="hidden" name="rev" value="{{ prev }}">
     <label>Engine for new shots
       <select name="default_engine">
         {% for e in Engine %}<option value="{{ e.value }}" {{ 'selected' if project.default_engine == e }}>{{ ENGINE_LABELS[e] }}</option>{% endfor %}
@@ -43,61 +49,23 @@
   </form>
 </details>
 
-<section id="shots">
-  <div class="row spread">
-    <h3>Shots ({{ project.shots|length }})</h3>
-    <div class="row">
-      <form method="post" action="/p/{{ project.slug }}/generate-all"
-            onsubmit="return confirm('Generate or render every shot that has no take yet? Seedance shots use API credits; code shots without code are written by the LLM first.')">
-        <button class="secondary">Generate all pending</button>
-      </form>
-      <form method="post" action="/p/{{ project.slug }}/shots"><button>+ Add shot</button></form>
-    </div>
-  </div>
-
-  {% for shot in project.shots %}
-  {% set s = summaries[shot.id] %}
-  <article class="shot-card">
-    <div class="thumb">
-      {% if s.take %}
-        <video src="/files/{{ project.slug }}/renders/{{ shot.id }}/{{ s.take.id }}/{{ s.take.video_file }}" muted preload="metadata"
-               onmouseover="this.play()" onmouseout="this.pause()"></video>
-      {% else %}<div class="placeholder">no take</div>{% endif %}
-    </div>
-    <div class="body">
-      <h4><span class="muted">#{{ loop.index }}</span> <a href="/p/{{ project.slug }}/shots/{{ shot.id }}">{{ shot.title }}</a></h4>
-      <p class="clamp">{{ shot.prompt or shot.script_text or '—' }}</p>
-      <small>
-        <span class="badge eng-{{ shot.engine.value }}">{{ shot.engine.value }}</span>
-        {% if not shot.engine.is_code %}
-        <span class="badge">{{ MODE_LABELS[shot.mode] }}</span>
-        {% if shot.media %}<span class="badge">{{ shot.media|length }} media</span>{% endif %}
-        {% if shot.continue_from_previous %}<span class="badge">↳ continues previous</span>{% endif %}
-        {% endif %}
-        {% if s.active %}<span class="badge st-running">{{ s.active|length }} rendering</span>{% endif %}
-        {% if s.last and s.last.status == RunStatus.FAILED %}<span class="badge st-failed">last run failed</span>{% endif %}
-        <span class="muted">{{ s.runs }} run(s)</span>
-      </small>
-    </div>
-    <div class="actions">
-      <form method="post" action="/p/{{ project.slug }}/shots/{{ shot.id }}/move"><input type="hidden" name="direction" value="up"><button class="outline small" {{ 'disabled' if loop.first }} title="Move up">↑</button></form>
-      <form method="post" action="/p/{{ project.slug }}/shots/{{ shot.id }}/move"><input type="hidden" name="direction" value="down"><button class="outline small" {{ 'disabled' if loop.last }} title="Move down">↓</button></form>
-      <form method="post" action="/p/{{ project.slug }}/shots/{{ shot.id }}/duplicate"><button class="outline small" title="Duplicate">⧉</button></form>
-      <form method="post" action="/p/{{ project.slug }}/shots/{{ shot.id }}/delete" onsubmit="return confirm('Delete this shot and its renders?')"><button class="outline secondary small" title="Delete">✕</button></form>
-    </div>
-  </article>
-  {% else %}
-    <p class="muted">No shots yet. Add one, or write a script above and split it into shots.</p>
-  {% endfor %}
+{#- The list follows runs in progress through a stream of status events, updated in place so a video being
+    played in a card is not interrupted. -#}
+<section id="shots" sse-connect="/p/{{ project.slug }}/events" hx-trigger="sse:runs" hx-get="/p/{{ project.slug }}/shots" hx-swap="morph:innerHTML">
+  {% include "_shots.html" %}
 </section>
 
 <section id="export">
   <h3>Export</h3>
-  <p class="muted">Joins each shot's selected take (or its latest successful one) in order, normalising size and frame rate.</p>
+  <p class="muted">Joins each shot's selected take (or its latest successful one) in order, normalising size and frame rate.
+    {% if total %}Current length: <strong>{{ total | clock }}</strong>.{% endif %}</p>
   <form method="post" action="/p/{{ project.slug }}/stitch"><button {{ 'disabled' if not status.ffmpeg }}>Stitch final video</button></form>
   {% if final_exists %}
     <video controls src="/files/{{ project.slug }}/final.mp4" class="final"></video>
     <p><a href="/files/{{ project.slug }}/final.mp4" download>Download final.mp4</a></p>
   {% endif %}
 </section>
+
+{% set trash_base = "/p/" ~ project.slug %}
+{% include "_trash.html" %}
 {% endblock %}

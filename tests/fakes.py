@@ -1,5 +1,7 @@
 """Stand-ins for the LLM and the local renderers, so code-driven shots can be tested without either."""
 
+import asyncio
+import json
 from pathlib import Path
 
 from PIL import Image
@@ -33,9 +35,14 @@ bpy.context.scene.camera = cam
 
 
 class FakeLLM:
-    """Replies with queued texts and records every request."""
+    """Replies with queued texts and records every request.
 
-    def __init__(self, *replies: str, ready: bool = True):
+    A reply may be a `Stream` to deliver its text in pieces while `complete` runs, like a real LLM does.
+    """
+
+    last_usage: dict | None = None
+
+    def __init__(self, *replies, ready: bool = True):
         self.replies = list(replies)
         self.calls: list[tuple[str, list[dict]]] = []
         self.efforts: list[str | None] = []
@@ -45,7 +52,8 @@ class FakeLLM:
     def ready(self) -> bool:
         return self._ready
 
-    async def complete(self, system: str, messages: list[dict], effort: str | None = None) -> str:
+    async def complete(self, system: str, messages: list[dict], effort: str | None = None,
+                       on_text=None, on_restart=None) -> str:
         self.calls.append((system, messages))
         self.efforts.append(effort)
         if not self.replies:
@@ -53,23 +61,41 @@ class FakeLLM:
         reply = self.replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
+        if isinstance(reply, Stream):
+            for piece in reply.pieces:
+                await asyncio.sleep(reply.pause)
+                if on_text is not None:
+                    on_text(piece)
+            reply.sent.set()
+            reply = "".join(reply.pieces)
+        self.last_usage = {"input_tokens": 100, "output_tokens": 50}
         return reply
 
     async def aclose(self) -> None:
         pass
 
 
+class Stream:
+    """A reply that arrives in pieces; `sent` is set once every piece was streamed."""
+
+    def __init__(self, *pieces: str, pause: float = 0.01):
+        self.pieces, self.pause, self.sent = pieces, pause, asyncio.Event()
+
+
 def fenced(code: str, lang: str = "javascript", note: str = "Here is the scene.") -> str:
     return f"{note}\n\n```{lang}\n{code}\n```\n"
 
 
-def make_codegen(*replies: str, ready: bool = True) -> tuple[CodeGenerator, FakeLLM]:
+def make_codegen(*replies: str | Exception | Stream, ready: bool = True) -> tuple[CodeGenerator, FakeLLM]:
     llm = FakeLLM(*replies, ready=ready)
     return CodeGenerator(llm), llm
 
 
 class FakeRenderer:
-    """Writes solid-colour PNG frames; fails while the code contains the marker 'BROKEN'."""
+    """Writes solid-colour PNG frames into a folder (the non-streaming kind of frame source); fails while the code
+    contains the marker 'BROKEN'."""
+
+    engine: Engine
 
     def __init__(self, engine: Engine = Engine.THREEJS, available: bool = True):
         self.engine = engine
@@ -81,8 +107,8 @@ class FakeRenderer:
     def status(self) -> tuple[bool, str]:
         return (self.available, "fake renderer" if self.available else "fake renderer offline")
 
-    async def render_frames(self, code: str, settings: RenderSettings, run_dir: Path,
-                            assets: dict[str, Path] | None = None, **kw) -> Path:
+    def render_frames(self, code: str, settings: RenderSettings, run_dir: Path,
+                      assets: dict[str, Path] | None = None, **kw) -> Path:
         if self.engine == Engine.BLENDER:
             self.backgrounds.append(kw.pop("background", None))
         assert not kw, f"unexpected render_frames arguments {kw}"
@@ -150,10 +176,8 @@ class FakeBlenderRenderer(FakeRenderer):
         self.items = list(items)
         self.exports: list[dict] = []
 
-    async def render_frames(self, code, settings, run_dir, assets=None, **kw):
-        frames = await super().render_frames(code, settings, run_dir, assets, **kw)
-        import json
-
+    def render_frames(self, code, settings, run_dir, assets=None, **kw) -> Path:
+        frames = super().render_frames(code, settings, run_dir, assets, **kw)
         (run_dir / "objects.json").write_text(json.dumps(self.items))
         return frames
 
@@ -163,10 +187,15 @@ class FakeBlenderRenderer(FakeRenderer):
         (run_dir / "objects.json").write_text(json.dumps(self.items))
         return self.items
 
+    async def preview_frame(self, code, settings, run_dir, assets=None, frame=1, scale=50):
+        path = run_dir / "preview.png"
+        Image.new("RGB", (32, 18), (10, 200, 10)).save(path)
+        return path
+
     async def export_asset(self, code, settings, assets, kind, name, asset_name, formats, keep_animation, out_dir,
                            recenter=True):
-        self.exports.append(dict(kind=kind, name=name, asset_name=asset_name, formats=set(formats),
-                                 keep_animation=keep_animation, recenter=recenter))
+        self.exports.append({"kind": kind, "name": name, "asset_name": asset_name, "formats": set(formats),
+                             "keep_animation": keep_animation, "recenter": recenter})
         outputs = {}
         for fmt in formats:
             path = out_dir / f"{asset_name}.{fmt}"

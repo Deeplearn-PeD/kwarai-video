@@ -11,7 +11,11 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+# project.yaml is meant to be edited by hand. Keys this version does not know are kept (and round-trip through a
+# save) rather than dropped, so a typo in a key never deletes the user's data; the UI warns about them.
+KEEP_EXTRA = ConfigDict(extra="allow")
 
 
 def new_id() -> str:
@@ -20,6 +24,11 @@ def new_id() -> str:
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def unknown_keys(model: BaseModel) -> list[str]:
+    """Keys of a hand-edited file that this version of the app does not recognise."""
+    return sorted(model.model_extra or {})
 
 
 class Engine(StrEnum):
@@ -63,6 +72,8 @@ RATIOS = ["adaptive", "16:9", "21:9", "4:3", "1:1", "3:4", "9:16"]
 class OutputParams(BaseModel):
     """Generation parameters sent as top-level fields of the ModelArk request."""
 
+    model_config = KEEP_EXTRA
+
     model: ModelVariant = ModelVariant.STANDARD
     resolution: str = "720p"
     ratio: str = "adaptive"
@@ -73,7 +84,7 @@ class OutputParams(BaseModel):
     return_last_frame: bool = True
 
     @model_validator(mode="after")
-    def _check(self) -> "OutputParams":
+    def _check(self) -> OutputParams:
         if self.resolution not in RESOLUTIONS:
             raise ValueError(f"resolution must be one of {RESOLUTIONS}")
         if self.model in LOW_RES_ONLY and self.resolution not in ("480p", "720p"):
@@ -89,6 +100,8 @@ class OutputParams(BaseModel):
 
 class ParamOverrides(BaseModel):
     """Per-shot overrides; None means 'inherit from project defaults'."""
+
+    model_config = KEEP_EXTRA
 
     model: ModelVariant | None = None
     resolution: str | None = None
@@ -118,6 +131,8 @@ SHORT_SIDE = {"480p": 480, "720p": 720, "1080p": 1080, "4k": 2160}
 class RenderSettings(BaseModel):
     """Output settings for locally rendered (code-driven) shots."""
 
+    model_config = KEEP_EXTRA
+
     resolution: str = "720p"
     ratio: str = "16:9"
     duration: float = 5.0  # seconds
@@ -127,7 +142,7 @@ class RenderSettings(BaseModel):
     samples: int = 32  # Eevee/Cycles render samples
 
     @model_validator(mode="after")
-    def _check(self) -> "RenderSettings":
+    def _check(self) -> RenderSettings:
         if self.resolution not in SHORT_SIDE:
             raise ValueError(f"resolution must be one of {list(SHORT_SIDE)}")
         if self.ratio not in RENDER_RATIOS:
@@ -148,7 +163,7 @@ class RenderSettings(BaseModel):
         a, b = (int(x) for x in self.ratio.split(":"))
         short = SHORT_SIDE[self.resolution]
         long = short * max(a, b) / min(a, b)
-        even = lambda v: int(round(v / 2)) * 2  # noqa: E731
+        even = lambda v: round(v / 2) * 2  # noqa: E731
         return (even(long), short) if a >= b else (short, even(long))
 
     @property
@@ -158,6 +173,8 @@ class RenderSettings(BaseModel):
 
 class RenderOverrides(BaseModel):
     """Per-shot render overrides; None means 'inherit from project defaults'."""
+
+    model_config = KEEP_EXTRA
 
     resolution: str | None = None
     ratio: str | None = None
@@ -194,6 +211,8 @@ class Role(StrEnum):
 
 
 class MediaRef(BaseModel):
+    model_config = KEEP_EXTRA
+
     id: str = Field(default_factory=new_id)
     kind: MediaKind
     source: MediaSource
@@ -237,6 +256,8 @@ ASSET_ROLE_LABELS = {
 class SceneAsset(BaseModel):
     """A project file attached to a code-driven shot."""
 
+    model_config = KEEP_EXTRA
+
     id: str = Field(default_factory=new_id)
     role: AssetRole
     file: str  # filename in the project's assets/ directory
@@ -261,6 +282,8 @@ MODE_LABELS = {
 
 
 class Shot(BaseModel):
+    model_config = KEEP_EXTRA
+
     id: str = Field(default_factory=new_id)
     title: str = "Untitled shot"
     script_text: str = ""
@@ -278,6 +301,8 @@ class Shot(BaseModel):
 
 
 class Project(BaseModel):
+    model_config = KEEP_EXTRA
+
     name: str
     slug: str = ""
     description: str = ""
@@ -288,6 +313,7 @@ class Project(BaseModel):
     style: str = ""  # visual style notes shared with the LLM for every code-driven shot
     shots: list[Shot] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime | None = None  # set by Workspace.save()
 
     def shot(self, shot_id: str) -> Shot:
         for s in self.shots:
@@ -326,6 +352,8 @@ class RunStatus(StrEnum):
 
 
 class Run(BaseModel):
+    model_config = KEEP_EXTRA
+
     id: str = Field(default_factory=lambda: utcnow().strftime("%Y%m%d-%H%M%S-") + new_id()[:4])
     shot_id: str
     engine: Engine = Engine.SEEDANCE
@@ -338,6 +366,10 @@ class Run(BaseModel):
     error: str | None = None
     video_file: str | None = None
     last_frame_file: str | None = None
+    video_url: str | None = None  # Seedance runs: where the take was (or can be) downloaded from
+    last_frame_url: str | None = None
+    usage: dict[str, Any] | None = None  # what the Seedance task / the LLM used (tokens...), for cost tracking
+    duration: float | None = None  # length of the take in seconds, measured after it was produced
     code_file: str | None = None  # snapshot of the scene code that was rendered
     log_file: str | None = None  # renderer output
     assets: dict[str, str] = Field(default_factory=dict)  # code engines: asset name -> file used
@@ -345,3 +377,14 @@ class Run(BaseModel):
     seed: int | None = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
+
+    @property
+    def length(self) -> float | None:
+        """The take's length in seconds: measured when known, else what was asked for."""
+        if self.duration is not None:
+            return self.duration
+        if self.render is not None:
+            return self.render.duration
+        if self.params is not None and self.params.duration > 0:
+            return float(self.params.duration)
+        return None

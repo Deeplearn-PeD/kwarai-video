@@ -1,4 +1,5 @@
-"""Check a shot against Seedance 2.0 input rules before spending API credits."""
+"""Check a shot before anything is spent on it: Seedance shots against the ModelArk input rules (a failed
+task still costs credits), code-driven shots against what a render needs (LLM, renderer, asset files)."""
 
 from __future__ import annotations
 

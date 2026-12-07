@@ -5,15 +5,15 @@
     <h2>Projects</h2>
     {% if projects %}
     <table>
-      <thead><tr><th>Name</th><th>Shots</th><th>Created</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>Shots</th><th>Changed</th><th></th></tr></thead>
       <tbody>
       {% for p in projects %}
         <tr>
           <td><a href="/p/{{ p.slug }}"><strong>{{ p.name }}</strong></a><br><small class="muted">{{ p.description }}</small></td>
           <td>{{ p.shots|length }}</td>
-          <td><small>{{ p.created_at.strftime('%Y-%m-%d') }}</small></td>
+          <td><small class="muted" title="created {{ p.created_at.strftime('%Y-%m-%d') }}">{{ (p.updated_at or p.created_at).strftime('%Y-%m-%d %H:%M') }}</small></td>
           <td>
-            <form method="post" action="/p/{{ p.slug }}/delete" onsubmit="return confirm('Delete project {{ p.name }} and all its renders?')">
+            <form method="post" action="/p/{{ p.slug }}/delete" onsubmit="return confirm('Delete project {{ p.name }}? It goes to the trash, so it can be restored.')">
               <button class="outline secondary small">Delete</button>
             </form>
           </td>
@@ -24,6 +24,30 @@
     {% else %}
       <p class="muted">No projects yet. Create one to get started.</p>
     {% endif %}
+
+    {% if broken %}
+    <h3>Needs fixing</h3>
+    <p class="muted"><small>These project folders exist, but their <code>project.yaml</code> cannot be read. Nothing was changed: fix the file and reload.</small></p>
+    <table class="broken">
+      <thead><tr><th>Project</th><th>Problem</th><th></th></tr></thead>
+      <tbody>
+        {% for b in broken %}
+        <tr>
+          <td><strong>{{ b.slug }}</strong></td>
+          <td><small class="bad-text">{{ b.error }}</small><br><small class="muted">{{ b.path }}</small></td>
+          <td>
+            <form method="post" action="/p/{{ b.slug }}/delete" onsubmit="return confirm('Move project {{ b.slug }} to the trash?')">
+              <button class="outline secondary small">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    {% set trash_base = "" %}
+    {% include "_trash.html" %}
   </section>
   <aside>
     <article>

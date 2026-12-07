@@ -1,0 +1,22 @@
+{#- The trash of a workspace (`trash_base` is "") or of a project (`/p/<slug>`). -#}
+{% if trash %}
+<details id="trash" class="trash">
+  <summary><strong>Trash</strong> <small class="muted">({{ trash | length }}) · deleted things are kept here until you empty it</small></summary>
+  <table>
+    <thead><tr><th>What</th><th>Deleted</th><th></th></tr></thead>
+    <tbody>
+      {% for e in trash %}
+      <tr>
+        <td><strong>{{ e.title }}</strong> <small class="muted">{{ e.kind }}</small></td>
+        <td><small class="muted">{{ e.created_at.strftime('%Y-%m-%d %H:%M') }}</small></td>
+        <td class="actions">
+          <form method="post" action="{{ trash_base }}/trash/{{ e.id }}/restore"><button class="outline small">Restore</button></form>
+          <form method="post" action="{{ trash_base }}/trash/{{ e.id }}/purge" onsubmit="return confirm('Delete {{ e.title }} for good? This cannot be undone.')"><button class="outline secondary small" aria-label="Delete {{ e.title }} for good">✕</button></form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <form method="post" action="{{ trash_base }}/trash/empty" onsubmit="return confirm('Empty the trash? This cannot be undone.')"><button class="secondary small">Empty trash</button></form>
+</details>
+{% endif %}

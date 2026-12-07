@@ -39,7 +39,8 @@ def test_local_image_becomes_data_uri_and_video_is_uploaded(project, ws):
     body = build_payload(project, shot, assets, up)
     image, video, audio = body["content"][1:]
     assert image["image_url"]["url"].startswith("data:image/png;base64,") and image["role"] == "reference_image"
-    assert video == {"type": "video_url", "video_url": {"url": "https://cdn.example.com/v.mp4"}, "role": "reference_video"}
+    assert video == {"type": "video_url", "video_url": {"url": "https://cdn.example.com/v.mp4"},
+                     "role": "reference_video"}
     assert audio["audio_url"]["url"] == "asset://abc"
     assert up.calls == ["v.mp4"]
     assert "chars]" in redact(body)["content"][1]["image_url"]["url"]

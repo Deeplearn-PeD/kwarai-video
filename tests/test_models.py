@@ -35,6 +35,8 @@ def test_override_conflict_detected():
 
 
 def test_render_settings_size_and_frames():
+    from typing import Any
+
     import pytest
 
     from kwarai_video.models import RenderOverrides, RenderSettings
@@ -46,6 +48,7 @@ def test_render_settings_size_and_frames():
     assert RenderSettings(duration=2.5, fps=30).frame_count == 75
     merged = RenderOverrides(fps=60).merged(RenderSettings(duration=3))
     assert merged.fps == 60 and merged.duration == 3
+    bad: dict[str, Any]
     for bad in ({"ratio": "adaptive"}, {"fps": 0}, {"duration": 500}, {"resolution": "8k"}):
         with pytest.raises(ValueError):
             RenderSettings(**bad)

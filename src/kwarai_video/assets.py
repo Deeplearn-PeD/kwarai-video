@@ -58,9 +58,6 @@ def clean_name(name: str) -> str:
     return ("a_" + name if name[:1].isdigit() else name)[:64]
 
 
-BLENDER_ONLY_EXTS = {".blend"}
-
-
 # ----- sidecar metadata for assets saved from takes -------------------------------------------
 def meta_path(path: Path) -> Path:
     return path.with_name(path.name + ".json")
@@ -206,7 +203,7 @@ def _inspect_gltf(path: Path) -> str:
     gltf = read_gltf_json(path)
     nodes, meshes, accessors = gltf.get("nodes", []), gltf.get("meshes", []), gltf.get("accessors", [])
     lo, hi = [math.inf] * 3, [-math.inf] * 3
-    identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    identity: list[float] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
     def visit(index: int, parent: list[float], depth: int = 0) -> None:
         if depth > 64:
@@ -303,4 +300,5 @@ def make_asset(filename: str, path: Path, existing: list[SceneAsset], role: Asse
     if role is None:
         return None
     name = asset_name(label or filename, {a.name for a in existing})
-    return SceneAsset(role=role, file=filename, name=name, info=inspect(path, role), note=read_meta(path).get("note", ""))
+    return SceneAsset(role=role, file=filename, name=name, info=inspect(path, role),
+                       note=read_meta(path).get("note", ""))

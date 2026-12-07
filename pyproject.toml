@@ -1,6 +1,6 @@
 [project]
 name = "kwarai-video"
-version = "0.2.1"
+version = "0.3.0"
 description = "Local studio for AI video projects: Seedance 2.0 generative video and LLM-written Blender / Three.js 3D animations"
 readme = "README.md"
 authors = [
@@ -39,8 +39,49 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "respx>=0.23.1",
+    "ruff>=0.16.5",
+    "pyright>=1.1.400",
 ]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes: unused names, undefined names
+    "I",        # import order
+    "B",        # bugbear
+    "UP",       # modern Python
+    "C4",       # comprehensions
+    "SIM",      # simplifications
+    "RUF",      # ruff-specific
+    "BLE",      # blind `except Exception` (must be justified with a noqa and a reason)
+]
+ignore = [
+    "RUF001", "RUF002", "RUF003",  # typographic characters (– × … “ ”) are used on purpose in prompts and messages
+    "RUF005",   # `a + b` is clearer than `[*a, *b]` for two short lists
+    "E741",     # `l` and `h` for the low and high bounds in geometry code
+    "B905",     # zip() over triples of known equal length
+    "UP017",    # datetime.timezone.utc
+    "SIM105",   # try / except / pass reads better than contextlib.suppress here
+    "SIM115",   # files opened and closed by hand (the Blender harness runs without our helpers)
+]
+
+[tool.ruff.lint.per-file-ignores]
+# LLM prompt contracts and scene code under test are prose: their line breaks are part of the text.
+"src/kwarai_video/codegen.py" = ["E501"]
+"tests/test_renderers.py" = ["E501"]
+
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "basic"
+pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"

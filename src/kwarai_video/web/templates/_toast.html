@@ -1,0 +1,5 @@
+<div class="toast {{ t.level }}">
+  <span>{{ t.text }}</span>
+  {%- if t.action %}<form method="post" action="{{ t.action.url }}" class="toast-action"><button class="small outline">{{ t.action.label }}</button></form>{% endif %}
+  <button type="button" class="toast-close" aria-label="Dismiss">×</button>
+</div>

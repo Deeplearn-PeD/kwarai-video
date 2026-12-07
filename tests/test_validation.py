@@ -27,7 +27,8 @@ def test_text_mode_rejects_media(project):
 def test_first_frame_mode(project):
     ok = Shot(prompt="x", mode=ShotMode.FIRST_FRAME, media=[img(role=Role.FIRST_FRAME)])
     assert not errors(project, ok)
-    two = Shot(prompt="x", mode=ShotMode.FIRST_FRAME, media=[img(role=Role.FIRST_FRAME), img("b.png", Role.FIRST_FRAME)])
+    two = Shot(prompt="x", mode=ShotMode.FIRST_FRAME,
+               media=[img(role=Role.FIRST_FRAME), img("b.png", Role.FIRST_FRAME)])
     assert errors(project, two)
 
 

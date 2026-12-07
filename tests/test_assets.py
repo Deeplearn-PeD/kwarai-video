@@ -59,6 +59,7 @@ def test_make_asset_uses_label_for_unique_name(tmp_path):
     path = make_glb(tmp_path / "robot.glb")
     existing = [SceneAsset(role=AssetRole.MODEL, file="x.glb", name="robot")]
     asset = make_asset("robot.glb", path, existing)
+    assert asset is not None
     assert asset.name == "robot_2" and asset.role == AssetRole.MODEL and "glTF" in asset.info
     assert make_asset("notes.txt", path, []) is None
 
@@ -81,6 +82,7 @@ def test_saved_asset_metadata(tmp_path):
     write_meta(path, blend, "the hero robot", source={"shot": "s1"})
     assert inspect(path, AssetRole.MODEL) == blend and read_meta(path)["source"] == {"shot": "s1"}
     asset = make_asset("epidbot.blend", path, [])
+    assert asset is not None
     assert asset.role == AssetRole.MODEL and asset.note == "the hero robot" and asset.info == blend
 
 

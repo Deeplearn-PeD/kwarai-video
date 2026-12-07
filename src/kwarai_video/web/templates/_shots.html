@@ -1,0 +1,51 @@
+{#- The shot list of a project page; reloaded (morphed in place) when a run changes. -#}
+<div class="row spread">
+  <h3>Shots ({{ project.shots | length }})</h3>
+  <div class="row">
+    <form method="post" action="/p/{{ project.slug }}/generate-all"
+          onsubmit="return confirm('Generate or render every shot that has no take yet? Seedance shots use API credits; code shots without code are written by the LLM first.')">
+      <button class="secondary">Generate all pending</button>
+    </form>
+    <form method="post" action="/p/{{ project.slug }}/shots"><button>+ Add shot</button></form>
+  </div>
+</div>
+
+<div class="shot-list" data-sortable data-sort-url="/p/{{ project.slug }}/shots/order" data-sort-id="data-shot-id">
+{% for shot in project.shots %}
+  {% set s = summaries[shot.id] %}
+  <article class="shot-card" data-shot-id="{{ shot.id }}">
+    <button type="button" class="drag-handle" aria-label="Drag to reorder the shots" title="Drag to reorder">⋮⋮</button>
+    <div class="thumb">
+      {% if s.take %}
+        <video src="/files/{{ project.slug }}/renders/{{ shot.id }}/{{ s.take.id }}/{{ s.take.video_file }}"
+               {% if s.take.last_frame_file %}poster="/files/{{ project.slug }}/renders/{{ shot.id }}/{{ s.take.id }}/{{ s.take.last_frame_file }}"{% endif %}
+               preload="none" muted onmouseover="this.play()" onmouseout="this.pause()"></video>
+        <span class="badge duration">{{ s.take.length | clock }}</span>
+      {% else %}<div class="placeholder">no take</div>{% endif %}
+    </div>
+    <div class="body">
+      <h4><span class="muted">#{{ loop.index }}</span> <a href="/p/{{ project.slug }}/shots/{{ shot.id }}">{{ shot.title }}</a></h4>
+      <p class="clamp">{{ shot.prompt or shot.script_text or '—' }}</p>
+      <small>
+        <span class="badge eng-{{ shot.engine.value }}">{{ shot.engine.value }}</span>
+        {% if not shot.engine.is_code %}
+        <span class="badge">{{ MODE_LABELS[shot.mode] }}</span>
+        {% if shot.media %}<span class="badge">{{ shot.media | length }} media</span>{% endif %}
+        {% if shot.continue_from_previous %}<span class="badge">↳ continues previous</span>{% endif %}
+        {% endif %}
+        {% if s.active %}<a class="badge st-running" href="/p/{{ project.slug }}/shots/{{ shot.id }}">{{ s.active | length }} running</a>{% endif %}
+        {% if s.last and s.last.status == RunStatus.FAILED %}<a class="badge st-failed" href="/p/{{ project.slug }}/shots/{{ shot.id }}">last run failed</a>{% endif %}
+        <span class="muted">{{ s.runs }} run(s)</span>
+      </small>
+    </div>
+    <div class="actions">
+      <form method="post" action="/p/{{ project.slug }}/shots/{{ shot.id }}/move"><input type="hidden" name="direction" value="up"><button class="outline small" {{ 'disabled' if loop.first }} title="Move up" aria-label="Move {{ shot.title }} up">↑</button></form>
+      <form method="post" action="/p/{{ project.slug }}/shots/{{ shot.id }}/move"><input type="hidden" name="direction" value="down"><button class="outline small" {{ 'disabled' if loop.last }} title="Move down" aria-label="Move {{ shot.title }} down">↓</button></form>
+      <form method="post" action="/p/{{ project.slug }}/shots/{{ shot.id }}/duplicate"><button class="outline small" title="Duplicate" aria-label="Duplicate {{ shot.title }}">⧉</button></form>
+      <form method="post" action="/p/{{ project.slug }}/shots/{{ shot.id }}/delete" onsubmit="return confirm('Delete this shot and its renders? They go to the trash, so they can be restored.')"><button class="outline secondary small" title="Delete" aria-label="Delete {{ shot.title }}">✕</button></form>
+    </div>
+  </article>
+{% else %}
+  <p class="muted">No shots yet. Add one, or write a script above and split it into shots.</p>
+{% endfor %}
+</div>
