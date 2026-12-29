@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Edit · {{ project.name }} · kwarai-video{% endblock %}
+{% block crumbs %}<small><a href="/">Projects</a> › <a href="/p/{{ project.slug }}">{{ project.name }}</a> › Edit</small>{% endblock %}
+{% block content %}
+<h2>Edit the film <small class="muted">{{ project.name }}</small></h2>
+{% if err %}<div class="flash bad">{{ err }}</div>{% endif %}
+{% if film_url %}
+{#- The whole stage is one partial, so when a job finishes both the player column and the panels refresh. -#}
+<div id="edit-stage">
+  {% include "_edit_stage.html" %}
+</div>
+{% else %}
+<p class="muted">The edit works on the stitched film (<code>exports/final.mp4</code>), which this project does not
+  have yet. <a href="/p/{{ project.slug }}#export">Stitch it first</a>, then come back here.</p>
+{% endif %}
+{% endblock %}

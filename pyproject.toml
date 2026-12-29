@@ -29,6 +29,11 @@ s3 = [
 threejs = [
     "playwright>=1.65.3",
 ]
+# Speech to text for the editing stage, on this machine. For the GPU on NVIDIA, also install the CUDA
+# libraries ctranslate2 needs (large downloads, so not an extra):  uv pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
+stt = [
+    "faster-whisper>=1.1",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]

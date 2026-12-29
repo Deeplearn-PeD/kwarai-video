@@ -35,6 +35,13 @@ shots you also need:
 - **Three.js shots:** `uv sync --extra threejs && uv run playwright install chromium`. Three.js is loaded from a
   CDN (`THREEJS_CDN`, `THREEJS_VERSION`), so rendering needs network access to it.
 
+For the editing stage (subtitles, silence cuts, images) you also need a speech-to-text engine on this machine:
+
+- **faster-whisper** (default): `uv sync --extra stt`. On an NVIDIA GPU, also
+  `uv pip install nvidia-cublas-cu12 nvidia-cudnn-cu12`; without them it runs on the CPU.
+- **whisper.cpp:** a [whisper.cpp](https://github.com/ggml-org/whisper.cpp) binary (`WHISPER_BIN`) and a
+  `ggml-*.bin` model in `WHISPER_MODEL_DIR`.
+
 The interface itself works offline: its libraries are bundled. Only the code editor (Monaco) and Three.js come
 from a CDN; without network access the editor falls back to a plain text area.
 
@@ -187,7 +194,33 @@ Export section the total length of the film. Drag the handle on a card (or use t
 shots; the order of a shot's seed media, which numbers them as "Image 1", "Video 1"..., can be changed the same
 way. The ◐ button in the header switches between a light and a dark theme; the choice is remembered.
 
-## Things to know about Seedance 2.0
+## Editing the film: subtitles, silence cuts, images
+
+Once the takes are stitched, **Edit the film** (in the Export section) opens the editing stage. It works on
+`exports/final.mp4` and never touches it: every decision is kept in `edit/edit.yaml` (hand-editable, like
+`project.yaml`), and rendering produces a new `final_edited.mp4`. All of it runs on this machine with ffmpeg
+and an on-device Whisper; the LLM only *suggests* where images would help.
+
+1. **Transcribe.** ffmpeg extracts the audio and the speech-to-text engine hears it (the project's script is
+   given as a hint, which helps with names and terms). The transcript is kept verbatim in
+   `edit/transcript.json`, with word timestamps.
+2. **Silence.** The parts without voice (gaps in the transcript, so music does not fool it) or without sound
+   (ffmpeg's `silencedetect`) become cuts: padded so words are never clipped, never through a subtitle, and
+   snapped to the frame grid so picture and sound stay in step. Untick a cut to keep that pause; add your own.
+3. **Subtitles.** Cues are built from the words (a sentence end or a pause ends a cue; lines that fit), and can
+   be edited here. They are burned into the picture with the font, size, colour and position you choose (an ASS
+   style rendered by libass), or muxed as a toggleable track; `.srt` and `.vtt` sidecars are written either way.
+4. **Images.** **Suggest where images would help** sends the transcript to the LLM, which answers with moments,
+   a reason and a prompt for each. For each one, pick a project image, upload one, fetch one from a URL, or
+   generate it (`IMAGE_PROVIDER`: any OpenAI-compatible image endpoint, or MiniMax). A full-frame insert shows
+   the image while the voice continues (with a slow zoom); a picture-in-picture keeps the speaker visible.
+5. **Render.** One ffmpeg pass: cut, overlay the images, burn the subtitles, normalise loudness. A preview is
+   small and fast; the final cut uses the stitch's encoding settings.
+
+Everything is shown on a timeline strip of the original film (speech, silence, cuts, subtitles, images); click
+anything to jump there. If the film is stitched again, the edit says so: the times may be off until it is
+transcribed again.
+
 
 - **Modes don't mix.** First frame, first+last frame and reference mode are mutually exclusive. The app validates this before sending anything.
 - **Seed videos need a public URL.** ModelArk takes videos only by URL or asset id. To use a local video, configure the S3-compatible uploader in `.env` (BytePlus TOS, S3, R2, MinIO…). Local images and audio are sent inline as base64.
@@ -202,12 +235,17 @@ Projects live in `KWARAI_WORKSPACE` (default `~/kwarai-projects`) as plain folde
 ```
 my-film/
   project.yaml                 # the spec: script, defaults, shots, media, selected takes
-  assets/                      # imported seed files, and scene assets: models, textures, HDRIs, fonts, references, soundtracks
+  assets/                      # imported seed files, scene assets, and images inserted in the edit
   scenes/<shot>.py | .js       # LLM-written (and hand-edited) code for Blender / Three.js shots
   renders/<shot>/<run>/        # task.json, video.mp4, last_frame.jpg (+ scene code and render.log for 3D takes)
   renders/<shot>/preview.png   # the last still preview of a Blender shot
   .trash/                      # deleted shots and takes, until the trash is emptied
-  exports/final.mp4
+  exports/final.mp4            # the stitched film (never changed by the edit)
+  exports/final_edited.mp4     # the edited film, with .srt / .vtt sidecars (+ edit_preview.mp4)
+  edit/edit.yaml               # the edit decision list: settings, cuts, subtitle cues, image insertions
+  edit/transcript.json         # what the speech-to-text step heard (segments, word timestamps)
+  edit/silence.json            # what ffmpeg's silencedetect found
+  edit/audio.wav, render/      # the extracted audio, and the files of the last render (subs.ass, render.log)
 ```
 
 Add `.trash/` to `.gitignore` in projects you version.
@@ -271,10 +309,14 @@ uv run ruff check .    # lint
 uv run pyright         # type-check
 ```
 
-Tests mock the ModelArk API with `respx` and use a fake LLM and renderer, so no API calls or credits are used.
-`tests/test_renderers.py` also renders real scenes with Blender and headless Chromium when they are installed,
-and skips those tests otherwise. CI installs Chromium so the Three.js path is always exercised.
+Tests mock the ModelArk API with `respx` and use a fake LLM, renderer, speech-to-text engine and image maker,
+so no API calls, model downloads or credits are used. `tests/test_renderers.py` also renders real scenes with
+Blender and headless Chromium when they are installed, and skips those tests otherwise. CI installs Chromium so
+the Three.js path is always exercised. The editing stage (`tests/test_edit*.py`) renders real films with ffmpeg
+on a synthetic film with a tone where there is speech and silence elsewhere.
 
 The web layer is `src/kwarai_video/web/`: `app.py` wires the services, `routes/` holds one module per area
-(projects, shots, media, scene code, assets, takes, files), and `static/` the browser code along with the bundled
-libraries in `static/vendor/` (see `LICENSES.md` there).
+(projects, shots, media, scene code, assets, takes, files, the edit), and `static/` the browser code along
+with the bundled libraries in `static/vendor/` (see `LICENSES.md` there). The editing stage is
+`src/kwarai_video/edit/`: `models.py` (the EDL), `transcribe.py`, `silence.py`, `subtitles.py`, `suggest.py`,
+`images.py`, `render.py` and `jobs.py`.

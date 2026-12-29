@@ -1,0 +1,24 @@
+{#- Step 1: hear the film. The transcript is kept verbatim; the subtitles are built from it. -#}
+{% set base = '/p/' ~ project.slug ~ '/edit' %}
+<section id="transcript">
+  <h3>1. Transcript</h3>
+  <form method="post" action="{{ base }}/transcribe" class="row">
+    <label>Language <select name="language">
+      {% for code, label in languages %}<option value="{{ code }}" {{ 'selected' if (doc.language or '') == code }}>{{ label }}</option>{% endfor %}
+    </select></label>
+    <button {{ 'disabled' if job or not status.stt[0] }} title="{{ status.stt[1] }}">{{ 'Transcribe again' if transcript else 'Transcribe the audio' }}</button>
+  </form>
+  {% if not status.stt[0] %}<p class="muted"><small>Speech to text is not available: {{ status.stt[1] }}.
+    The project's script is given to the model as a hint, which helps with its names and terms.</small></p>
+  {% elif not transcript %}<p class="muted"><small>{{ status.stt[1] }}. The project's script is given to the model as a
+    hint, which helps with its names and terms.</small></p>{% endif %}
+  {% if transcript %}
+  <p class="muted"><small>{{ transcript.language }} · {{ transcript.engine }} {{ transcript.model }}{% if transcript.device %} on {{ transcript.device }}{% endif %}
+    · {{ transcript.segments | length }} segments, {{ transcript.word_count }} words · took {{ transcript.elapsed | round(1) }} s
+    · <a href="{{ base }}/transcript.srt" download>subtitles of the original (.srt)</a></small></p>
+  <details {{ 'open' if not doc.cues }}><summary><small>Transcript</small></summary>
+    <ol class="transcript">{% for s in transcript.segments %}
+      <li data-seek="{{ s.start }}"><small class="muted">{{ s.start | clock }}</small> {{ s.text }}</li>{% endfor %}</ol>
+  </details>
+  {% endif %}
+</section>

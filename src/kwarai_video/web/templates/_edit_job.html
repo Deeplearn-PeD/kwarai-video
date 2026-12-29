@@ -1,0 +1,16 @@
+{#- A running job: its progress streams in over server-sent events (app.js), and when it ends the whole stage
+    is swapped in again. A job that failed since the page was last shown says why. -#}
+{% set base = '/p/' ~ project.slug ~ '/edit' %}
+{% if job %}
+<div class="edit-job" data-job-events="{{ base }}/jobs/{{ job.id }}/events" data-reload="{{ base }}/panels" data-target="#edit-stage">
+  <div class="row spread">
+    <span><span class="dot warn pulse"></span><strong>{{ job_label }}</strong>
+      <small class="muted" data-job-message>{{ job.message }}</small></span>
+    <button class="outline secondary small" hx-post="{{ base }}/jobs/{{ job.id }}/cancel" hx-confirm="Cancel this job?">Cancel</button>
+  </div>
+  <progress data-job-progress {% if job.progress is not none %}value="{{ job.progress }}"{% endif %}></progress>
+</div>
+{% elif last_failure %}
+<div class="flash bad">The last job ({{ last_failure.kind }}) failed: {{ last_failure.error }}
+  {% if last_failure.kind == 'transcribe' %}<br><small class="muted">See the status bar for what speech-to-text engine is available.</small>{% endif %}</div>
+{% endif %}

@@ -62,7 +62,8 @@
   <form method="post" action="/p/{{ project.slug }}/stitch"><button {{ 'disabled' if not status.ffmpeg }}>Stitch final video</button></form>
   {% if final_exists %}
     <video controls src="/files/{{ project.slug }}/final.mp4" class="final"></video>
-    <p><a href="/files/{{ project.slug }}/final.mp4" download>Download final.mp4</a></p>
+    <p><a href="/files/{{ project.slug }}/final.mp4" download>Download final.mp4</a>
+      · <a href="/p/{{ project.slug }}/edit"><strong>Edit the film</strong></a> <small class="muted">(transcribe, cut the silences, add subtitles and images)</small></p>
   {% endif %}
 </section>
 

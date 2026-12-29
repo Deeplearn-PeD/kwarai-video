@@ -19,17 +19,21 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, TypeVar
 
 import yaml
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
+from .edit.models import EditDoc
 from .models import Engine, Project, Run, Shot, new_id, utcnow
 
 PROJECT_FILE = "project.yaml"
+EDIT_FILE = "edit.yaml"  # the edit decision list, in the project's edit/ folder
 TRASH_DIR = ".trash"
 TRASH_ENTRY = "entry.json"
 RUN_CACHE_SIZE = 5000
+
+T = TypeVar("T", bound=BaseModel)
 
 
 class ProjectNotFound(FileNotFoundError):
@@ -42,6 +46,14 @@ class ProjectNotFound(FileNotFoundError):
 
 class ProjectBroken(Exception):
     """The folder exists but project.yaml cannot be read: a hand-editing mistake, or a newer file format."""
+
+    def __init__(self, slug: str, error: str, path: Path):
+        super().__init__(error)
+        self.slug, self.error, self.path = slug, error, path
+
+
+class EditBroken(Exception):
+    """edit/edit.yaml cannot be read: a hand-editing mistake, or a newer file format."""
 
     def __init__(self, slug: str, error: str, path: Path):
         super().__init__(error)
@@ -84,6 +96,16 @@ def _atomic_write(path: Path, text: str) -> None:
 def _stamp(path: Path) -> tuple:
     s = path.stat()
     return s.st_ino, s.st_mtime_ns, s.st_size
+
+
+def file_stamp(path: Path) -> str:
+    """A cheap fingerprint of a file (size and modification time), to tell whether the film changed since the
+    edit was made. Empty when the file does not exist."""
+    try:
+        ino, mtime, size = _stamp(path)
+    except OSError:
+        return ""
+    return f"{size:x}-{mtime:x}-{ino:x}"
 
 
 def _ts(dt: datetime) -> datetime:
@@ -349,6 +371,76 @@ class Workspace:
         path = (self.assets_dir(slug) / name).resolve()
         if path.parent != self.assets_dir(slug).resolve():
             raise ValueError(f"invalid asset name: {name!r}")
+        return path
+
+    # ----- the edit decision list of the film -------------------------------------------
+    def edit_dir(self, slug: str) -> Path:
+        return self.project_dir(slug) / "edit"
+
+    def edit_path(self, slug: str, *parts: str) -> Path:
+        """A path inside the project's edit/ folder; the name may name a subfolder (`render`, `subs.ass`)."""
+        base = self.edit_dir(slug).resolve()
+        path = base.joinpath(*parts).resolve()
+        if not path.is_relative_to(base) or path == base:
+            raise ValueError(f"invalid edit file name: {'/'.join(parts)!r}")
+        return path
+
+    def edit_version(self, slug: str) -> str:
+        """A short content hash of edit.yaml, so a form filled in from an older page is refused."""
+        path = self.edit_dir(slug) / EDIT_FILE
+        return content_version(path.read_bytes() if path.is_file() else b"")
+
+    def load_edit(self, slug: str) -> EditDoc:
+        """The EDL; a new one when the project has none yet."""
+        path = self.edit_dir(slug) / EDIT_FILE
+        if not path.is_file():
+            return EditDoc()
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as exc:
+            raise EditBroken(slug, _yaml_error(exc), path) from exc
+        if not isinstance(data, dict):
+            raise EditBroken(slug, "the file must hold a mapping of fields (settings:, cuts:, cues:...)", path)
+        try:
+            return EditDoc.model_validate(data)
+        except ValidationError as exc:
+            details = "; ".join(f"{'.'.join(str(p) for p in e['loc']) or 'file'}: "
+                                f"{e['msg'].removeprefix('Value error, ')}" for e in exc.errors()[:5])
+            raise EditBroken(slug, f"invalid value(s): {details}", path) from exc
+
+    def save_edit(self, slug: str, doc: EditDoc) -> None:
+        path = self.edit_dir(slug) / EDIT_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        doc.updated_at = utcnow()
+        _atomic_write(path, yaml.safe_dump(doc.model_dump(mode="json"), sort_keys=False, allow_unicode=True))
+
+    @contextmanager
+    def editing(self, slug: str) -> Iterator[EditDoc]:
+        """Load the EDL, let the caller change it, then save it. Shares the project's lock with `edit`, so a
+        job's result cannot overwrite a change made in a form meanwhile. Do not `await` inside the block."""
+        with self._lock(slug):
+            doc = self.load_edit(slug)
+            yield doc
+            self.save_edit(slug, doc)
+
+    def load_edit_json(self, slug: str, name: str, model: type[T]) -> T | None:
+        path = self.edit_path(slug, name)
+        if not path.is_file():
+            return None
+        return model.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def save_edit_json(self, slug: str, name: str, data: BaseModel) -> Path:
+        path = self.edit_path(slug, name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(path, data.model_dump_json(indent=1))
+        return path
+
+    def exports_file(self, slug: str, name: str) -> Path:
+        """A file in the project's exports/ folder (the films and their subtitle sidecars)."""
+        base = self.exports_dir(slug).resolve()
+        path = (base / name).resolve()
+        if path.parent != base:
+            raise ValueError(f"invalid export file name: {name!r}")
         return path
 
     # ----- scene code (code-driven engines) ---------------------------------------------

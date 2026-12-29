@@ -1,0 +1,32 @@
+{#- Step 4: images that illustrate the narrative: suggested by the LLM from the transcript, or added by hand. -#}
+{% set base = '/p/' ~ project.slug ~ '/edit' %}
+{% set suggested = doc.insertions | selectattr('status', 'equalto', 'suggested') | list %}
+{% set accepted = doc.insertions | selectattr('status', 'equalto', 'accepted') | list %}
+{% set dismissed = doc.insertions | selectattr('status', 'equalto', 'dismissed') | list %}
+<section id="images">
+  <h3>4. Images</h3>
+  <form method="post" action="{{ base }}/suggest" class="row">
+    <input name="instructions" placeholder="Extra instructions for the LLM, e.g. “watercolour illustrations, no text”" class="grow" aria-label="Instructions">
+    <button {{ 'disabled' if job or not status.llm or not transcript }}
+            title="{{ 'The LLM is not configured: set LLM_API_KEY' if not status.llm else ('Transcribe the film first' if not transcript else '') }}">
+      {{ 'Suggest again' if suggested else 'Suggest where images would help' }}</button>
+  </form>
+  <p class="muted"><small>{{ status.llm_model }} reads the transcript and proposes moments for an image.
+    Image generation: {{ status.images[1] }}. Project images: {{ images | length }}.</small></p>
+  {% if suggested %}<h4>Suggestions</h4>
+    {% for ins in suggested %}{% include "_edit_insertion.html" %}{% endfor %}{% endif %}
+  <h4>In the film</h4>
+  {% for ins in accepted %}{% include "_edit_insertion.html" %}{% else %}<p class="muted"><small>No images yet.</small></p>{% endfor %}
+  <details><summary><small>Add an image by hand</small></summary>
+    <form method="post" action="{{ base }}/insertions" class="row">
+      <input type="hidden" name="rev" value="{{ rev }}">
+      <input name="at" placeholder="at (s)" class="time" required aria-label="At"><input name="duration" placeholder="duration (s)" class="time" aria-label="Duration">
+      <select name="asset" aria-label="Project image"><option value="">Project image…</option>
+        {% for name in images %}<option value="{{ name }}">{{ name }}</option>{% endfor %}</select>
+      <input name="prompt" placeholder="or a prompt, to generate it later" aria-label="Prompt">
+      <button>Add</button>
+    </form>
+  </details>
+  {% if dismissed %}<details><summary><small>Dismissed ({{ dismissed | length }})</small></summary>
+    {% for ins in dismissed %}{% include "_edit_insertion.html" %}{% endfor %}</details>{% endif %}
+</section>

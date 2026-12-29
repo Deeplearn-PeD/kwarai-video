@@ -119,4 +119,40 @@
   }
   initSortables();
   document.body.addEventListener('htmx:afterSwap', (e) => initSortables(e.target));
+
+  // ----- The editing stage -------------------------------------------------------------------------
+  // Anything marked `data-seek="<seconds>"` seeks the film's player to that moment and plays it: a block of
+  // the timeline, a transcript line, a cut, a subtitle.
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-seek]');
+    if (!el) return;
+    const player = document.getElementById(el.dataset.player || 'edit-player');
+    if (!player) return;
+    player.currentTime = parseFloat(el.dataset.seek) || 0;
+    player.play().catch(() => {});
+  });
+
+  // A running job (`data-job-events="<sse url>"`) streams its progress; when it ends, the stage it belongs to
+  // (`data-target`) is loaded again from `data-reload` with a DOM morph, so a video being played is not reset.
+  function initJobStreams(root) {
+    (root || document).querySelectorAll('[data-job-events]:not([data-streaming])').forEach((el) => {
+      el.dataset.streaming = '1';
+      const events = new EventSource(el.dataset.jobEvents);
+      const bar = el.querySelector('[data-job-progress]');
+      const note = el.querySelector('[data-job-message]');
+      events.addEventListener('progress', (ev) => {
+        const data = JSON.parse(ev.data);
+        if (bar && data.progress != null) bar.value = data.progress;
+        if (note) note.textContent = data.message || '';
+      });
+      const refresh = () => {
+        events.close();
+        htmx.ajax('GET', el.dataset.reload, { target: el.dataset.target, swap: 'morph:innerHTML' });
+      };
+      events.addEventListener('done', refresh);
+      events.addEventListener('failed', refresh);
+    });
+  }
+  initJobStreams();
+  document.body.addEventListener('htmx:afterSwap', (e) => initJobStreams(e.target));
 })();

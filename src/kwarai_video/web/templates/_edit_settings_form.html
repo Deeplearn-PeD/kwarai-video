@@ -1,0 +1,21 @@
+{#- Settings that have no panel of their own: the defaults of inserted images, and the audio of the edited film. -#}
+{% set base = '/p/' ~ project.slug ~ '/edit' %}
+<form method="post" action="{{ base }}/settings">
+  <input type="hidden" name="rev" value="{{ rev }}"><input type="hidden" name="where" value="settings">
+  <input type="hidden" name="ken_burns_present"><input type="hidden" name="loudnorm_present">
+  <h5>Inserted images</h5>
+  <div class="grid params">
+    <label>Default length <input type="number" step="0.5" min="0.5" name="image_duration" value="{{ doc.settings.image_duration }}"> s</label>
+    <label>Fade <input type="number" step="0.1" min="0" name="image_fade" value="{{ doc.settings.image_fade }}"> s</label>
+    <label class="check"><input type="checkbox" name="ken_burns" {{ 'checked' if doc.settings.ken_burns }}> Slow zoom on full-frame images</label>
+    <label>Picture-in-picture width <input type="number" step="0.01" min="0.05" max="1" name="pip_scale" value="{{ doc.settings.pip_scale }}"> of the frame</label>
+    <label>Its margin <input type="number" min="0" name="pip_margin" value="{{ doc.settings.pip_margin }}"> px</label>
+  </div>
+  <h5>Audio</h5>
+  <div class="grid params">
+    <label class="check"><input type="checkbox" name="loudnorm" {{ 'checked' if doc.settings.loudnorm }}> Normalise loudness (EBU R128, −16 LUFS)</label>
+    <label>High-pass <input type="number" min="0" max="2000" name="highpass" value="{{ doc.settings.highpass }}"> Hz (0 = off)</label>
+  </div>
+  <p class="muted"><small>Everything here is saved in <code>edit/edit.yaml</code>, which can also be edited by hand.</small></p>
+  <button>Save settings</button>
+</form>

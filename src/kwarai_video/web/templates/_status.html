@@ -3,5 +3,7 @@
 {% for name, st in status.renderers.items() %}<li title="{{ st[1] }}"><span class="dot {{ 'ok' if st[0] else 'warn' }}"></span>{{ 'Blender' if name == 'blender' else 'Three.js' }}</li>{% endfor %}
 <li title="{{ status.uploader_error or 'S3-compatible uploader for local seed videos' }}"><span class="dot {{ 'ok' if status.uploader else 'warn' }}"></span>Video uploader</li>
 <li><span class="dot {{ 'ok' if status.ffmpeg else 'warn' }}"></span>ffmpeg</li>
+<li title="{{ status.stt[1] }}"><span class="dot {{ 'ok' if status.stt[0] else 'warn' }}"></span>Speech to text</li>
+<li title="{{ status.images[1] }}"><span class="dot {{ 'ok' if status.images[0] else 'warn' }}"></span>Image generation</li>
 {% if job_list | default([]) %}<li class="jobs" title="Runs in progress"><span class="dot warn pulse"></span>{{ job_list | length }} running:
   {%- for j in job_list %} <a href="/p/{{ j.slug }}/shots/{{ j.shot_id }}">{{ j.title }}</a> <small class="muted">{{ j.status }}</small>{% if not loop.last %} ·{% endif %}{% endfor %}</li>{% endif %}

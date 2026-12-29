@@ -43,3 +43,26 @@ def preview_file(request: Request, ws: WS, slug: str, shot_id: str):
 def final_file(request: Request, ws: WS, slug: str):
     load_project(ws, slug)
     return _file(ws.exports_dir(slug) / "final.mp4", download=f"{slug}.mp4")
+
+
+@router.get("/files/{slug}/exports/{name}")
+def export_file(request: Request, ws: WS, slug: str, name: str):
+    """A rendered film or its subtitle sidecars (final_edited.mp4, .srt, .vtt, edit_preview.mp4)."""
+    load_project(ws, slug)
+    try:
+        path = ws.exports_file(slug, name)
+    except ValueError:
+        raise HTTPException(404, "file not found") from None
+    download = f"{slug}-{name}" if name.endswith((".mp4", ".srt", ".vtt")) else None
+    return _file(path, download=download)
+
+
+@router.get("/files/{slug}/edit/{name:path}")
+def edit_file(request: Request, ws: WS, slug: str, name: str):
+    """A file of the editing stage (render log, the burned-in subtitles...)."""
+    load_project(ws, slug)
+    try:
+        path = ws.edit_path(slug, *name.split("/"))
+    except ValueError:
+        raise HTTPException(404, "file not found") from None
+    return _file(path)

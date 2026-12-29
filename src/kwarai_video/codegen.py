@@ -368,7 +368,8 @@ def _assets_section(shot: Shot, vision: bool) -> str:
     return "\n".join(lines)
 
 
-def _image_block(path: Path) -> dict | None:
+def image_block(path: Path) -> dict | None:
+    """An image file as a base64 block for the LLM (shrunk to REFERENCE_MAX_SIDE); None if it cannot be read."""
     from PIL import Image
 
     try:
@@ -381,6 +382,9 @@ def _image_block(path: Path) -> dict | None:
         return None
     return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                         "data": base64.standard_b64encode(buf.getvalue()).decode()}}
+
+
+_image_block = image_block  # the name the code generator used before the editing stage shared it
 
 
 class CodeGenerator:

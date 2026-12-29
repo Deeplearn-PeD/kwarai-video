@@ -1,0 +1,22 @@
+{#- The timeline strip of the original film: speech, silence, cuts, subtitles and images, in one glance.
+    Every block seeks the player (data-seek). -#}
+{% if timeline %}
+<svg viewBox="0 0 1000 98" class="timeline" role="img" aria-label="Timeline of the film" preserveAspectRatio="none">
+  {% for t in timeline.ticks %}
+  <line x1="{{ t.x }}" x2="{{ t.x }}" y1="0" y2="84" class="tick"/>
+  <text x="{{ t.x }}" y="96" class="tick-label">{{ t.label }}s</text>
+  {% endfor %}
+  {% for s in timeline.speech %}<rect x="{{ s.x }}" y="4" width="{{ s.w }}" height="14" class="speech" data-seek="{{ s.start }}"><title>{{ s.start | clock }}–{{ s.end | clock }} {{ s.text }}</title></rect>{% endfor %}
+  {% for s in timeline.silences %}<rect x="{{ s.x }}" y="22" width="{{ s.w }}" height="8" class="silence" data-seek="{{ s.start }}"><title>silence {{ s.start | clock }}–{{ s.end | clock }}</title></rect>{% endfor %}
+  {% for c in timeline.cuts %}<rect x="{{ c.x }}" y="34" width="{{ c.w }}" height="14" class="cut {{ 'off' if not c.enabled }} {{ 'manual' if c.manual }}" data-seek="{{ c.start }}"><title>{{ 'cut' if c.enabled else 'cut (off)' }}{{ ', manual' if c.manual }} {{ c.start | clock }}–{{ c.end | clock }}</title></rect>{% endfor %}
+  {% for c in timeline.cues %}<rect x="{{ c.x }}" y="54" width="{{ c.w }}" height="4" class="cue" data-seek="{{ c.start }}"><title>subtitle {{ c.start | clock }}–{{ c.end | clock }}</title></rect>{% endfor %}
+  {% for i in timeline.insertions %}<rect x="{{ i.x }}" y="64" width="{{ i.w }}" height="16" class="insertion {{ i.status }} {{ i.mode }}" data-seek="{{ i.start }}"><title>{{ i.status }} {{ i.mode }} {{ i.start | clock }}: {{ i.prompt }}</title></rect>{% endfor %}
+</svg>
+<p class="muted legend"><small>
+  <span class="swatch speech"></span>speech
+  <span class="swatch silence"></span>silence
+  <span class="swatch cut"></span>cut
+  <span class="swatch cue"></span>subtitle
+  <span class="swatch insertion accepted"></span>image
+</small></p>
+{% endif %}

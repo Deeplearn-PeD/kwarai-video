@@ -1,0 +1,31 @@
+{#- The editing stage: the original film with its timeline strip, and the panels that decide the edited film.
+    Swapped in as a whole (DOM morph) when a job finishes, so a video being played keeps its element. -#}
+{% set base = '/p/' ~ project.slug ~ '/edit' %}
+<div class="grid edit-layout">
+  <aside class="edit-player">
+    <video controls id="edit-player" preload="metadata" src="{{ film_url }}"></video>
+    <p class="muted"><small>Original: {{ info.width }}×{{ info.height }} · {{ info.fps | round(2) }} fps ·
+      {{ info.duration | clock }}
+      {%- if tmap and tmap.has_cuts %} · edited length <strong>{{ tmap.edited_duration | clock }}</strong>
+      ({{ tmap.cut_duration | clock }} cut){% endif %}</small></p>
+    {% include "_edit_timeline.html" %}
+    <p class="muted"><small>Click anything in the timeline, the transcript, a cut or a subtitle to jump there.</small></p>
+  </aside>
+
+  <div class="edit-panels">
+    {% include "_edit_job.html" %}
+    {% if stale %}
+      <div class="flash warn">The film was stitched again since it was transcribed, so the times below may be off.
+        <a href="{{ base }}#transcript">Transcribe it again</a> before rendering.</div>
+    {% endif %}
+    {% include "_edit_transcript.html" %}
+    {% include "_edit_silence.html" %}
+    {% include "_edit_subtitles.html" %}
+    {% include "_edit_images.html" %}
+    {% include "_edit_render.html" %}
+    <details id="settings">
+      <summary><strong>Settings</strong> <small class="muted">(all of the above in one form)</small></summary>
+      {% include "_edit_settings_form.html" %}
+    </details>
+  </div>
+</div>

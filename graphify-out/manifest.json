@@ -6,9 +6,9 @@
     "semantic_hash": ""
   },
   "pyproject.toml": {
-    "mtime": 1796644825.0236604,
-    "seen": 1796646478.2412138,
-    "ast_hash": "0bdb2967e52a37ded62c59085c264704",
+    "mtime": 1798556719.2063951,
+    "seen": 1798556797.095616,
+    "ast_hash": "9f4777c4acb81f063b1f66007d435715",
     "semantic_hash": ""
   },
   "src/kwarai_video/__init__.py": {
@@ -24,9 +24,9 @@
     "semantic_hash": ""
   },
   "src/kwarai_video/codegen.py": {
-    "mtime": 1796644669.9433856,
-    "seen": 1796646478.2412224,
-    "ast_hash": "62dbaab1682b1b1ffc2d4fed0cf36065",
+    "mtime": 1798553558.1544466,
+    "seen": 1798556797.095625,
+    "ast_hash": "0d11544f4ebe44d6e4b22d55ca9a01bd",
     "semantic_hash": ""
   },
   "src/kwarai_video/codejobs.py": {
@@ -36,9 +36,9 @@
     "semantic_hash": ""
   },
   "src/kwarai_video/config.py": {
-    "mtime": 1796644886.508244,
-    "seen": 1796646478.2412267,
-    "ast_hash": "3360615566766c415b62f38cd5154871",
+    "mtime": 1798553054.5643022,
+    "seen": 1798556797.095629,
+    "ast_hash": "df646448f94c6c854a7c10ab5fd8175f",
     "semantic_hash": ""
   },
   "src/kwarai_video/jobs.py": {
@@ -102,9 +102,9 @@
     "semantic_hash": ""
   },
   "src/kwarai_video/store.py": {
-    "mtime": 1796644923.6952486,
-    "seen": 1796646478.2412512,
-    "ast_hash": "27965f3f802cae73252187588e58a991",
+    "mtime": 1798553041.875156,
+    "seen": 1798556797.0956686,
+    "ast_hash": "8f42fc8d91e3d490d0c4f7f827f87746",
     "semantic_hash": ""
   },
   "src/kwarai_video/uploader.py": {
@@ -126,15 +126,15 @@
     "semantic_hash": ""
   },
   "src/kwarai_video/web/app.py": {
-    "mtime": 1796643776.8972876,
-    "seen": 1796646478.2412596,
-    "ast_hash": "86a9d1afa497b062b38767f5efd7a97c",
+    "mtime": 1798554368.9444575,
+    "seen": 1798556797.095675,
+    "ast_hash": "7f16db7ff629c35369be916a51fbe8ab",
     "semantic_hash": ""
   },
   "src/kwarai_video/web/deps.py": {
-    "mtime": 1796643171.0768807,
-    "seen": 1796646478.2412622,
-    "ast_hash": "e70914b36641b6231bff4d663281eb7c",
+    "mtime": 1798553734.2816966,
+    "seen": 1798556797.0956771,
+    "ast_hash": "4921cd70ae363041f4ed5c91b8cfa153",
     "semantic_hash": ""
   },
   "src/kwarai_video/web/flash.py": {
@@ -150,9 +150,9 @@
     "semantic_hash": ""
   },
   "src/kwarai_video/web/routes/__init__.py": {
-    "mtime": 1796643234.5482419,
-    "seen": 1796646478.2412689,
-    "ast_hash": "23fc3e926d734b62abe6753781c6b02e",
+    "mtime": 1798553790.256418,
+    "seen": 1798556797.0956824,
+    "ast_hash": "a65fefa28e99f750f02f76a7ea271fee",
     "semantic_hash": ""
   },
   "src/kwarai_video/web/routes/assets.py": {
@@ -168,9 +168,9 @@
     "semantic_hash": ""
   },
   "src/kwarai_video/web/routes/files.py": {
-    "mtime": 1796643411.084395,
-    "seen": 1796646478.2412755,
-    "ast_hash": "8130d7d22dee6d9972e95c62cd32742a",
+    "mtime": 1798553790.256418,
+    "seen": 1798556797.0956917,
+    "ast_hash": "cd1c8919d79bc32e10e8f02d8a92d754",
     "semantic_hash": ""
   },
   "src/kwarai_video/web/routes/media.py": {
@@ -210,9 +210,9 @@
     "semantic_hash": ""
   },
   "src/kwarai_video/web/static/app.js": {
-    "mtime": 1796645654.2391176,
-    "seen": 1796646478.2412915,
-    "ast_hash": "d38aa1a96e72cf786f2555d05f6f755f",
+    "mtime": 1798554304.3866313,
+    "seen": 1798556797.0957022,
+    "ast_hash": "a4ae91f9cbff040c42f217027f986b2a",
     "semantic_hash": ""
   },
   "src/kwarai_video/web/static/code-editor.js": {
@@ -264,9 +264,9 @@
     "semantic_hash": ""
   },
   "tests/conftest.py": {
-    "mtime": 1796644977.7817874,
-    "seen": 1796646478.2413116,
-    "ast_hash": "4e9b64b5d139801f511b6c022e3eafe1",
+    "mtime": 1798556565.1604688,
+    "seen": 1798556797.0957205,
+    "ast_hash": "70d4e1f38110b9e1880122dcc073a1f3",
     "semantic_hash": ""
   },
   "tests/fake_ark.py": {
@@ -276,9 +276,9 @@
     "semantic_hash": ""
   },
   "tests/fakes.py": {
-    "mtime": 1796644950.006455,
-    "seen": 1796646478.2413158,
-    "ast_hash": "4d44828bf1b845258c330877d75e3422",
+    "mtime": 1798556565.1619122,
+    "seen": 1798556797.0957243,
+    "ast_hash": "4ca08498ce03e461d5a25ef9864d88a0",
     "semantic_hash": ""
   },
   "tests/test_assets.py": {
@@ -354,9 +354,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1796646256.9784322,
-    "seen": 1796646478.241345,
-    "ast_hash": "27a04326a14833b32e1bbeb101180d68",
+    "mtime": 1798556794.5890317,
+    "seen": 1798556797.095753,
+    "ast_hash": "a8d6a8d14721445f790aea278836ca8c",
     "semantic_hash": ""
   },
   "src/kwarai_video/renderers/threejs_harness.html": {
@@ -414,9 +414,9 @@
     "semantic_hash": ""
   },
   "src/kwarai_video/web/templates/_status.html": {
-    "mtime": 1796643470.9651299,
-    "seen": 1796646478.2413676,
-    "ast_hash": "126d98882c2344e7d83fadaeb4c056bc",
+    "mtime": 1798554304.3906312,
+    "seen": 1798556797.0957923,
+    "ast_hash": "19e26a6ef18f49a3e894be9fda9f1e23",
     "semantic_hash": ""
   },
   "src/kwarai_video/web/templates/_toast.html": {
@@ -444,15 +444,177 @@
     "semantic_hash": ""
   },
   "src/kwarai_video/web/templates/project.html": {
-    "mtime": 1796643495.1084132,
-    "seen": 1796646478.241379,
-    "ast_hash": "c8057d43de37ffaced191effc1254882",
+    "mtime": 1798554304.3906312,
+    "seen": 1798556797.095803,
+    "ast_hash": "8aaf333310829e6cb5345a43a39dacf4",
     "semantic_hash": ""
   },
   "src/kwarai_video/web/templates/shot.html": {
     "mtime": 1796646156.3995345,
     "seen": 1796646478.2413814,
     "ast_hash": "c42523e2027c544a707e7529351134ee",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/edit/__init__.py": {
+    "mtime": 1798552966.623301,
+    "seen": 1798556797.0956318,
+    "ast_hash": "72b9a5954d7c9b342e652febb42e1d3b",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/edit/images.py": {
+    "mtime": 1798555798.423894,
+    "seen": 1798556797.095635,
+    "ast_hash": "bebc9967b9829268668614d10486283b",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/edit/jobs.py": {
+    "mtime": 1798555884.6706035,
+    "seen": 1798556797.0956373,
+    "ast_hash": "4aa8aa5a7bdc237bd3a5208c28d95b7e",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/edit/models.py": {
+    "mtime": 1798553004.187725,
+    "seen": 1798556797.0956402,
+    "ast_hash": "2e6336a4108f9460285478e846b6b533",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/edit/render.py": {
+    "mtime": 1798556522.9197536,
+    "seen": 1798556797.0956426,
+    "ast_hash": "e617569673a8a65e72ae4a679eab6faf",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/edit/silence.py": {
+    "mtime": 1798553147.6493917,
+    "seen": 1798556797.095645,
+    "ast_hash": "eaf94051d9f69911812e0c454d8be5af",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/edit/subtitles.py": {
+    "mtime": 1798553705.3283243,
+    "seen": 1798556797.0956473,
+    "ast_hash": "871815cf9fe61b96374c7295ae10c391",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/edit/suggest.py": {
+    "mtime": 1798555808.4229758,
+    "seen": 1798556797.0956495,
+    "ast_hash": "042fe70041afd43a8f05e06528498dd1",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/edit/transcribe.py": {
+    "mtime": 1798555594.4542575,
+    "seen": 1798556797.0956523,
+    "ast_hash": "360a2e17abb24b8fe05735f88908e7ac",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/routes/edit.py": {
+    "mtime": 1798556250.777531,
+    "seen": 1798556797.0956879,
+    "ast_hash": "66704f497e28e76cce1846232c1c4456",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/static/style.css": {
+    "mtime": 1798554304.3906312,
+    "seen": 1798556797.0957062,
+    "ast_hash": "63bc30c7c9c126da3eee52a9caead8f4",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/static/vendor/pico.min.css": {
+    "mtime": 1796643116.9757733,
+    "seen": 1798556797.0957139,
+    "ast_hash": "0ffc2a3143f1db37294aabfb9abe91a4",
+    "semantic_hash": ""
+  },
+  "tests/test_edit.py": {
+    "mtime": 1798556632.762669,
+    "seen": 1798556797.0957325,
+    "ast_hash": "8c9ef29a54da8367865768ec6b11c998",
+    "semantic_hash": ""
+  },
+  "tests/test_edit_ffmpeg.py": {
+    "mtime": 1798556632.762669,
+    "seen": 1798556797.0957348,
+    "ast_hash": "03f8977ab5e2a72f0f150995e4700d39",
+    "semantic_hash": ""
+  },
+  "tests/test_edit_services.py": {
+    "mtime": 1798556632.7666693,
+    "seen": 1798556797.0957375,
+    "ast_hash": "1c08f056abf45a6c30a03aa42247d271",
+    "semantic_hash": ""
+  },
+  "tests/test_edit_web.py": {
+    "mtime": 1798556632.8086696,
+    "seen": 1798556797.09574,
+    "ast_hash": "f62100b869fa9696b7c9ff53a8888d14",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/templates/_edit_images.html": {
+    "mtime": 1798554251.586847,
+    "seen": 1798556797.095758,
+    "ast_hash": "a6539d2abfa8627dc0dc5a770d5f8366",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/templates/_edit_insertion.html": {
+    "mtime": 1798556307.7189891,
+    "seen": 1798556797.0957603,
+    "ast_hash": "84981171b833fa5b29b32db3307cebc7",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/templates/_edit_job.html": {
+    "mtime": 1798554130.8976324,
+    "seen": 1798556797.0957634,
+    "ast_hash": "72e106268eb9a8bb73ae5b03c6809e58",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/templates/_edit_render.html": {
+    "mtime": 1798556286.8578207,
+    "seen": 1798556797.0957658,
+    "ast_hash": "3427f68663d3359e8c07ae23a9bd73bd",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/templates/_edit_settings_form.html": {
+    "mtime": 1798554251.590847,
+    "seen": 1798556797.0957682,
+    "ast_hash": "3d4a6be466e43f6ec432575b7be33519",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/templates/_edit_silence.html": {
+    "mtime": 1798554206.6090894,
+    "seen": 1798556797.0957706,
+    "ast_hash": "f496de48ae0d9fb26e6460da88acc5ad",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/templates/_edit_stage.html": {
+    "mtime": 1798556069.241101,
+    "seen": 1798556797.095773,
+    "ast_hash": "7288bffa1431fdb4f5dd816d33d1f876",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/templates/_edit_subtitles.html": {
+    "mtime": 1798554206.6090894,
+    "seen": 1798556797.0957751,
+    "ast_hash": "8df561af10fff6d0f4f9d26d06830132",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/templates/_edit_timeline.html": {
+    "mtime": 1798554130.8976324,
+    "seen": 1798556797.0957775,
+    "ast_hash": "d213266029d0ce4fd8bef5e19146895c",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/templates/_edit_transcript.html": {
+    "mtime": 1798554130.9016325,
+    "seen": 1798556797.0957801,
+    "ast_hash": "3590f4e05ba5155a36af575c5a4d4c05",
+    "semantic_hash": ""
+  },
+  "src/kwarai_video/web/templates/edit.html": {
+    "mtime": 1798554109.4068205,
+    "seen": 1798556797.0957992,
+    "ast_hash": "04185743755aed1495082163293536c7",
     "semantic_hash": ""
   }
 }

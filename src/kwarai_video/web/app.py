@@ -12,6 +12,10 @@ from fastapi.staticfiles import StaticFiles
 from ..codegen import AnthropicCompatibleLLM, CodeGenerator
 from ..codejobs import CodeJobRunner
 from ..config import Settings, get_settings
+from ..edit.images import ImageMaker, make_image_maker
+from ..edit.jobs import EditJobRunner
+from ..edit.suggest import Suggester
+from ..edit.transcribe import Transcriber, pick_transcriber
 from ..jobs import JobManager
 from ..models import Engine
 from ..renderers import Renderer
@@ -26,7 +30,8 @@ from .script import split_into_shots  # noqa: F401 - part of this module's publi
 HERE = Path(__file__).parent
 
 
-def status_of(settings: Settings, ws: Workspace, jobs: JobManager, codegen: CodeGenerator, uploader, uploader_error):
+def status_of(settings: Settings, ws: Workspace, jobs: JobManager, codegen: CodeGenerator, uploader, uploader_error,
+              transcriber: Transcriber, image_maker: ImageMaker):
     """What the status bar shows. Computed per request: it is cheap, and tools may be installed while running."""
     return {
         "api_key": bool(settings.ark_api_key),
@@ -38,12 +43,15 @@ def status_of(settings: Settings, ws: Workspace, jobs: JobManager, codegen: Code
         "llm_model": settings.llm_model,
         "llm_vision": codegen.vision,
         "renderers": {e.value: jobs.renderer_status(e) for e in Engine if e.is_code},
+        "stt": transcriber.status(),
+        "images": image_maker.status(),
         "env_file": settings.env_file_used,
     }
 
 
 def create_app(settings: Settings | None = None, client: SeedanceClient | None = None,
-                codegen: CodeGenerator | None = None, renderers: dict[Engine, Renderer] | None = None) -> FastAPI:
+                codegen: CodeGenerator | None = None, renderers: dict[Engine, Renderer] | None = None,
+                transcriber: Transcriber | None = None, image_maker: ImageMaker | None = None) -> FastAPI:
     settings = settings or get_settings()
     ws = Workspace(settings.workspace)
     try:
@@ -69,6 +77,11 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
                       max_repairs=settings.max_repairs, download_retries=settings.download_retries,
                       retry_delay=settings.retry_delay)
     code_jobs = CodeJobRunner(ws, codegen)
+    # The editing stage: speech to text, the LLM that suggests images, and image generation.
+    transcriber = transcriber or pick_transcriber(settings)
+    image_maker = image_maker or make_image_maker(settings)
+    edit_jobs = EditJobRunner(ws, transcriber, Suggester(codegen.llm, vision=codegen.vision), image_maker,
+                              timeout=settings.edit_timeout)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -76,13 +89,19 @@ def create_app(settings: Settings | None = None, client: SeedanceClient | None =
         yield
         await jobs.stop()
         await code_jobs.stop()
+        await edit_jobs.stop()
+        closer = getattr(image_maker, "aclose", None)
+        if closer is not None:
+            await closer()
         await client.aclose()
         await codegen.aclose()
 
     app = FastAPI(title="kwarai-video", lifespan=lifespan)
     app.state.ws, app.state.jobs, app.state.settings = ws, jobs, settings
     app.state.codegen, app.state.code_jobs, app.state.threejs = codegen, code_jobs, threejs
-    app.state.status = lambda: status_of(settings, ws, jobs, codegen, uploader, uploader_error)
+    app.state.edit_jobs = edit_jobs
+    app.state.status = lambda: status_of(settings, ws, jobs, codegen, uploader, uploader_error,
+                                         transcriber, image_maker)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     app.include_router(api_router)
     return app

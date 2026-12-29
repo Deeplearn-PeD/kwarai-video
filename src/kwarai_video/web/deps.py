@@ -10,6 +10,7 @@ from fastapi import Depends, HTTPException, Request
 from ..codegen import CodeGenerator
 from ..codejobs import CodeJobRunner
 from ..config import Settings
+from ..edit.jobs import EditJobRunner
 from ..jobs import JobManager
 from ..models import Engine, Project, Run, Shot
 from ..renderers import Renderer
@@ -17,7 +18,7 @@ from ..renderers.threejs import ThreeJSRenderer
 from ..store import ProjectBroken, ProjectNotFound, Workspace
 
 ID_PATTERN = re.compile(r"[\w-]+")
-ID_PARAMS = ("shot_id", "run_id", "media_id", "asset_id", "job_id", "entry_id")
+ID_PARAMS = ("shot_id", "run_id", "media_id", "asset_id", "job_id", "entry_id", "cue_id", "cut_id", "insertion_id")
 
 
 def get_ws(request: Request) -> Workspace:
@@ -38,6 +39,10 @@ def get_codegen(request: Request) -> CodeGenerator:
 
 def get_code_jobs(request: Request) -> CodeJobRunner:
     return request.app.state.code_jobs
+
+
+def get_edit_jobs(request: Request) -> EditJobRunner:
+    return request.app.state.edit_jobs
 
 
 def get_renderers(request: Request) -> dict[Engine, Renderer]:
@@ -94,6 +99,7 @@ Jobs = Annotated[JobManager, Depends(get_jobs)]
 Settings_ = Annotated[Settings, Depends(get_settings)]
 CodeGen = Annotated[CodeGenerator, Depends(get_codegen)]
 CodeJobs = Annotated[CodeJobRunner, Depends(get_code_jobs)]
+EditJobs = Annotated[EditJobRunner, Depends(get_edit_jobs)]
 Renderers = Annotated[dict[Engine, Renderer], Depends(get_renderers)]
 ThreeJS = Annotated[ThreeJSRenderer, Depends(get_threejs)]
 ProjectOf = Annotated[Project, Depends(get_project)]

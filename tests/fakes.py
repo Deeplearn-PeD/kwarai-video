@@ -1,12 +1,16 @@
 """Stand-ins for the LLM and the local renderers, so code-driven shots can be tested without either."""
 
 import asyncio
+import io
 import json
 from pathlib import Path
 
 from PIL import Image
 
 from kwarai_video.codegen import CodeGenerator
+from kwarai_video.edit.images import ImageError
+from kwarai_video.edit.models import Segment, Transcript, Word
+from kwarai_video.edit.transcribe import TranscribeError
 from kwarai_video.models import Engine, RenderSettings
 from kwarai_video.renderers import LOG_FILE, RenderError
 
@@ -89,6 +93,69 @@ def fenced(code: str, lang: str = "javascript", note: str = "Here is the scene."
 def make_codegen(*replies: str | Exception | Stream, ready: bool = True) -> tuple[CodeGenerator, FakeLLM]:
     llm = FakeLLM(*replies, ready=ready)
     return CodeGenerator(llm), llm
+
+
+class FakeTranscriber:
+    """A speech-to-text engine that answers with a canned transcript; `available=False` reports why not."""
+
+    engine = "fake"
+
+    def __init__(self, transcript: Transcript | None = None, available: bool = True, reason: str = "",
+                 slow: float = 0.0):
+        self.transcript = transcript or fake_transcript()
+        self.available, self.reason, self.slow = available, reason, slow
+        self.calls: list[dict] = []
+
+    def status(self) -> tuple[bool, str]:
+        return (True, "fake speech to text") if self.available else (False, self.reason or "fake engine offline")
+
+    async def transcribe(self, wav: Path, duration: float, language: str | None = None,
+                         initial_prompt: str | None = None, on_progress=None, cancel=None) -> Transcript:
+        self.calls.append({"wav": wav, "language": language, "initial_prompt": initial_prompt})
+        if not self.available:
+            raise TranscribeError(self.reason)
+        if self.slow and on_progress is not None:
+            for step in (0.25, 0.5, 0.75):
+                await asyncio.sleep(self.slow)
+                if cancel is not None and cancel.is_set():
+                    raise TranscribeError("cancelled")
+                on_progress(step)
+        return self.transcript.model_copy(update={"duration": duration})
+
+
+def fake_transcript() -> Transcript:
+    """Two sentences with word timestamps over a 10 s film, with pauses around them (see make_film)."""
+    def segment(start: float, end: float, text: str) -> Segment:
+        words = text.split()
+        step = (end - start) / len(words)
+        return Segment(start=start, end=end, text=text,
+                       words=[Word(text=w, start=start + i * step, end=start + (i + 1) * step)
+                              for i, w in enumerate(words)])
+
+    return Transcript(engine="fake", model="fake-1", language="en", duration=10.0, segments=[
+        segment(1.0, 3.6, "A lighthouse stands on the cliff."), segment(6.0, 8.0, "Waves crash below."),
+    ])
+
+
+class FakeImageMaker:
+    """Generates a solid-colour PNG from the prompt; `available=False` reports why not."""
+
+    provider = "fake"
+
+    def __init__(self, available: bool = True, reason: str = ""):
+        self.available, self.reason = available, reason
+        self.prompts: list[tuple[str, str]] = []
+
+    def status(self) -> tuple[bool, str]:
+        return (True, "fake image maker") if self.available else (False, self.reason or "fake image maker offline")
+
+    async def generate(self, prompt: str, aspect: str) -> tuple[bytes, str]:
+        self.prompts.append((prompt, aspect))
+        if not self.available:
+            raise ImageError(self.reason)
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 36), (200, 30, 30)).save(buf, "PNG")
+        return buf.getvalue(), ".png"
 
 
 class FakeRenderer:

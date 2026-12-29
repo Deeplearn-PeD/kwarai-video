@@ -61,6 +61,26 @@ class Settings(BaseSettings):
     render_timeout: float = 3600.0
     max_repairs: int = 2  # LLM fix-up rounds after a failed render
 
+    # ----- the editing stage (subtitles, silence cuts, inserted images) -----------------------
+    # Speech to text runs on this machine. Requires: uv sync --extra stt (faster-whisper), or a whisper.cpp
+    # binary (https://github.com/ggml-org/whisper.cpp) named by WHISPER_BIN. STT_ENGINE picks one: auto takes
+    # the first that is available.
+    stt_engine: str = "auto"  # auto | faster-whisper | whisper.cpp
+    whisper_bin: str = "whisper-cli"
+    whisper_model: str = "large-v3-turbo"  # faster-whisper model name; whisper.cpp looks for ggml-<name>.bin
+    whisper_cpp_model: Path | None = None  # a specific .ggml/.bin model file for whisper.cpp
+    whisper_model_dir: Path = Path("~/.cache/kwarai-video/whisper")  # where models are downloaded / looked for
+    stt_device: str = "auto"  # auto | cuda | cpu
+    stt_compute: str = "auto"  # auto | int8 | float16 | int8_float16 ... (faster-whisper)
+    # Images generated for an insertion (optional; the LLM endpoint itself cannot make images).
+    # openai: any OpenAI-compatible /images/generations endpoint. minimax: MiniMax image-01.
+    image_provider: str = ""  # "" | openai | minimax
+    image_api_key: str = ""  # default: LLM_API_KEY for minimax
+    image_base_url: str = ""  # openai-compatible endpoint (default https://api.openai.com/v1)
+    image_model: str = ""  # default per provider
+    image_timeout: float = 180.0
+    edit_timeout: float = 3600.0  # for rendering the edited film
+
     # Local storage
     kwarai_workspace: Path = Path.home() / "kwarai-projects"
 
@@ -91,6 +111,17 @@ class Settings(BaseSettings):
     @property
     def workspace(self) -> Path:
         return self.kwarai_workspace.expanduser()
+
+    @property
+    def stt_model_dir(self) -> Path:
+        return self.whisper_model_dir.expanduser()
+
+    @property
+    def whisper_cpp_model_file(self) -> Path:
+        """The model file whisper.cpp loads: WHISPER_CPP_MODEL, or ggml-<WHISPER_MODEL>.bin in the model dir."""
+        if self.whisper_cpp_model is not None:
+            return self.whisper_cpp_model.expanduser()
+        return self.stt_model_dir / f"ggml-{self.whisper_model}.bin"
 
     @property
     def env_file_used(self) -> str | None:

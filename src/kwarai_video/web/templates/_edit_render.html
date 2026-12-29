@@ -1,0 +1,27 @@
+{#- Step 5: render the edited film with ffmpeg. The result is a new file; the original stays. -#}
+{% set base = '/p/' ~ project.slug ~ '/edit' %}
+{% set stem = doc.render.output.rsplit('.', 1)[0] if doc.render else '' %}
+<section id="render">
+  <h3>5. Render</h3>
+  <form method="post" action="{{ base }}/render" class="row">
+    <select name="quality" aria-label="Quality">
+      <option value="preview">Preview (small, fast)</option>
+      <option value="final">Final cut (full quality)</option>
+    </select>
+    <button {{ 'disabled' if job or stale or not film_url }}{{ ' title="Transcribe again first: the film changed' if stale else '' }}>Render</button>
+  </form>
+  <p class="muted"><small>The edited film: {% if tmap.has_cuts %}{{ tmap.cut_duration | clock }} of silence cut,
+    {{ tmap.edited_duration | clock }} long{% else %}no cuts{% endif %}
+    · {{ shown_cues }} subtitle{{ 's' if shown_cues != 1 }} {{ {'burn': 'burned in', 'soft': 'as a toggleable track', 'sidecar': 'as sidecar files'}[doc.settings.subtitle_mode] if doc.settings.subtitles else 'off' }}
+    · {{ accepted_count }} image{{ 's' if accepted_count != 1 }} · {{ 'loudness normalised' if doc.settings.loudnorm else 'audio as is' }}.
+    One ffmpeg pass on this machine; the original is not touched.</small></p>
+  {% if doc.render %}
+    {% if outdated %}<div class="flash warn"><small>The edit changed since the last render.</small></div>{% endif %}
+    <video controls preload="metadata" src="/files/{{ project.slug }}/exports/{{ doc.render.output }}?v={{ doc.render.rendered_at.timestamp() | round | int }}"></video>
+    <p><small>{{ doc.render.quality }} · {{ doc.render.rendered_at.strftime('%Y-%m-%d %H:%M') }} · {{ doc.render.duration | clock }}
+      · <a href="/files/{{ project.slug }}/exports/{{ doc.render.output }}" download>download mp4</a>
+      · <a href="/files/{{ project.slug }}/exports/{{ stem }}.srt" download>.srt</a>
+      <a href="/files/{{ project.slug }}/exports/{{ stem }}.vtt" download>.vtt</a>
+      · <a href="/files/{{ project.slug }}/edit/{{ doc.render.log_file }}" target="_blank">ffmpeg log</a></small></p>
+  {% endif %}
+</section>

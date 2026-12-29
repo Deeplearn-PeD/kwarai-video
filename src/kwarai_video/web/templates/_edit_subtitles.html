@@ -1,0 +1,70 @@
+{#- Step 3: subtitles built from the transcript, editable here, with their look. -#}
+{% set base = '/p/' ~ project.slug ~ '/edit' %}
+{% set st = doc.settings.style %}
+<section id="subtitles">
+  <h3>3. Subtitles</h3>
+  {% if not transcript %}<p class="muted"><small>Transcribe the film first: the subtitles start from the transcript.</small></p>{% endif %}
+  <form method="post" action="{{ base }}/settings">
+    <input type="hidden" name="rev" value="{{ rev }}"><input type="hidden" name="where" value="subtitles">
+    <input type="hidden" name="subtitles_present">
+    <input type="hidden" name="bold_present">
+    <div class="grid params">
+      <label class="check"><input type="checkbox" name="subtitles" {{ 'checked' if doc.settings.subtitles }}> Subtitles</label>
+      <label>Show them <select name="subtitle_mode">
+        {% for k, v in subtitle_mode_labels.items() %}<option value="{{ k }}" {{ 'selected' if doc.settings.subtitle_mode == k }}>{{ v }}</option>{% endfor %}
+      </select></label>
+      <label>Font <input name="font" value="{{ st.font }}" placeholder="sans-serif" list="fonts"></label>
+      <label>Size <input type="number" name="size" min="8" max="400" value="{{ st.size }}"> px</label>
+      <label>Colour <input type="color" name="color" value="{{ st.color }}"></label>
+      <label>Outline <span class="row"><input type="number" name="outline" min="0" max="12" value="{{ st.outline }}" aria-label="Outline width">
+        <input type="color" name="outline_color" value="{{ st.outline_color }}" aria-label="Outline colour"></span></label>
+      <label>Shadow <input type="number" name="shadow" min="0" max="12" value="{{ st.shadow }}"></label>
+      <label>Position <select name="align">
+        {% for n, v in alignments.items() %}<option value="{{ n }}" {{ 'selected' if st.align == n }}>{{ v }}</option>{% endfor %}
+      </select></label>
+      <label>Margin <input type="number" name="margin_v" min="0" value="{{ st.margin_v }}"> px</label>
+      <label class="check"><input type="checkbox" name="bold" {{ 'checked' if st.bold }}> Bold</label>
+    </div>
+    <datalist id="fonts"><option value="sans-serif"><option value="serif"><option value="DejaVu Sans"><option value="Liberation Sans"><option value="Noto Sans"></datalist>
+    <details><summary><small>Line rules (changing them rebuilds the subtitles from the transcript)</small></summary>
+      <div class="grid params">
+        <label>Chars / line <input type="number" name="max_chars" min="8" value="{{ doc.settings.max_chars }}"></label>
+        <label>Max lines <input type="number" name="max_lines" min="1" max="5" value="{{ doc.settings.max_lines }}"></label>
+        <label>Longest cue <input type="number" step="0.1" name="max_cue" value="{{ doc.settings.max_cue }}"> s</label>
+        <label>Shortest cue <input type="number" step="0.1" name="min_cue" value="{{ doc.settings.min_cue }}"> s</label>
+        <label>Gap between cues <input type="number" step="0.01" name="cue_gap" value="{{ doc.settings.cue_gap }}"> s</label>
+      </div>
+    </details>
+    <div class="row">
+      <button>Save</button>
+      <button formaction="{{ base }}/cues/rebuild" class="secondary" {{ 'disabled' if not transcript }}>Save &amp; rebuild subtitles</button>
+    </div>
+  </form>
+
+  {% if doc.cues %}
+  <form method="post" action="{{ base }}/cues">
+    <input type="hidden" name="rev" value="{{ rev }}">
+    <p class="muted"><small>{{ shown_cues }} of {{ doc.cues | length }} subtitles shown. Fix the text as you like; a cue also marks speech, so
+      silence is never cut through it.</small></p>
+    <ol class="cues">
+      {% for c in doc.cues %}
+      <li class="cue {{ '' if c.enabled else 'off' }}">
+        <input type="hidden" name="cue_{{ c.id }}_present">
+        <input type="hidden" name="cue_{{ c.id }}_start" value="{{ c.start }}"><input type="hidden" name="cue_{{ c.id }}_end" value="{{ c.end }}">
+        <button type="button" class="link-button cue-time" data-seek="{{ c.start }}" title="Jump there">{{ c.start | clock }}</button>
+        <input type="checkbox" name="cue_{{ c.id }}" {{ 'checked' if c.enabled }} aria-label="Show this subtitle">
+        <input name="cue_{{ c.id }}_text" value="{{ c.text }}" aria-label="Subtitle text">
+        <button class="link-button" formaction="{{ base }}/cues/{{ c.id }}/delete" title="Remove">✕</button>
+      </li>
+      {% endfor %}
+      <li class="cue new">
+        <span class="cue-time">new</span>
+        <input name="new_start" placeholder="from (s)" class="time" aria-label="New subtitle: from">
+        <input name="new_end" placeholder="to (s)" class="time" aria-label="New subtitle: to">
+        <input name="new_text" placeholder="A subtitle to add" aria-label="New subtitle text">
+        <button class="small">Save subtitles</button>
+      </li>
+    </ol>
+  </form>
+  {% endif %}
+</section>

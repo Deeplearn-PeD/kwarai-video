@@ -1,0 +1,64 @@
+{#- One image insertion: when, how long, how it is shown, and which image (a project file, an upload, a
+    download from the web, or one generated from the prompt). -#}
+{% set base = '/p/' ~ project.slug ~ '/edit' %}
+<div class="insertion {{ ins.status }}" id="ins-{{ ins.id }}">
+  <div class="row spread">
+    <strong><button type="button" class="link-button" data-seek="{{ ins.at }}" title="Jump there">{{ ins.at | clock }}</button></strong>
+    <small class="muted">for {{ '%.1f' | format(ins.duration) }} s · {{ mode_labels[ins.mode] }}{{ ' · ' ~ pip_labels[ins.position] if ins.mode == 'pip' }}
+      {{ '· suggested by the LLM' if ins.status == 'suggested' }}{{ '· dismissed' if ins.status == 'dismissed' }}</small>
+  </div>
+  {% if ins.reason %}<p class="muted"><small>{{ ins.reason }}</small></p>{% endif %}
+  <div class="insertion-body">
+    {% if ins.asset %}<a href="/files/{{ project.slug }}/assets/{{ ins.asset | urlencode }}" target="_blank">
+      <img class="insertion-thumb" src="/files/{{ project.slug }}/assets/{{ ins.asset | urlencode }}" alt=""></a>{% endif %}
+    <div class="insertion-fields">
+      <form method="post" action="{{ base }}/insertions/{{ ins.id }}">
+        <input type="hidden" name="rev" value="{{ rev }}">
+        <input type="hidden" name="fade_present">
+        <div class="grid params">
+          <label>At <input name="at" value="{{ '%.2f' | format(ins.at) }}" class="time"></label>
+          <label>For <input name="duration" value="{{ '%.1f' | format(ins.duration) }}" class="time"> s</label>
+          <label>Show as <select name="mode">
+            {% for k, v in mode_labels.items() %}<option value="{{ k }}" {{ 'selected' if ins.mode == k }}>{{ v }}</option>{% endfor %}
+          </select></label>
+          {% if ins.mode == 'pip' %}<label>Corner <select name="position">
+            {% for k, v in pip_labels.items() %}<option value="{{ k }}" {{ 'selected' if ins.position == k }}>{{ v }}</option>{% endfor %}
+          </select></label>{% endif %}
+          <label>Image <select name="asset"><option value="">—</option>
+            {% for name in images %}<option value="{{ name }}" {{ 'selected' if ins.asset == name }}>{{ name }}</option>{% endfor %}
+          </select></label>
+        </div>
+        <input name="prompt" value="{{ ins.prompt }}" placeholder="What the image shows; used to generate it" aria-label="Prompt">
+        <div class="row">
+          <label class="check"><input type="checkbox" name="fade" {{ 'checked' if ins.fade }}> Fade in and out</label>
+          {% if ins.status == 'suggested' %}
+            <button name="status" value="accepted" {{ 'disabled' if not ins.asset }}>Accept</button>
+          {% else %}
+            <button>Save</button>
+          {% endif %}
+          <button class="secondary" name="status" value="{{ 'suggested' if ins.status == 'dismissed' else 'dismissed' }}">{{ 'Restore' if ins.status == 'dismissed' else 'Dismiss' }}</button>
+          <button class="secondary" formaction="{{ base }}/insertions/{{ ins.id }}/delete" title="Remove">✕</button>
+        </div>
+      </form>
+      <div class="insertion-sources">
+        <form method="post" action="{{ base }}/insertions/{{ ins.id }}/upload" enctype="multipart/form-data" class="row">
+          <input type="hidden" name="rev" value="{{ rev }}"><input type="hidden" name="prompt" value="{{ ins.prompt }}">
+          <input type="file" name="file" accept="image/*" aria-label="Upload an image" class="small">
+          <button class="small outline">Upload</button>
+        </form>
+        <form method="post" action="{{ base }}/insertions/{{ ins.id }}/url" class="row">
+          <input type="hidden" name="rev" value="{{ rev }}"><input type="hidden" name="prompt" value="{{ ins.prompt }}">
+          <input name="url" placeholder="https://… an image on the web" aria-label="Image URL" class="small">
+          <button class="small outline">Fetch</button>
+        </form>
+        {% if status.images[0] %}
+        <form method="post" action="{{ base }}/insertions/{{ ins.id }}/generate" class="row">
+          <input type="hidden" name="rev" value="{{ rev }}">
+          <input name="prompt" value="{{ ins.prompt }}" placeholder="Describe the image to generate" aria-label="Generation prompt" class="small" required>
+          <button class="small outline" {{ 'disabled' if job or not ins.prompt }} title="{{ status.images[1] }}">Generate</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>

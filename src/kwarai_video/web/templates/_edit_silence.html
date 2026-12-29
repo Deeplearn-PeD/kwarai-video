@@ -1,0 +1,44 @@
+{#- Step 2: cut the parts without voice. The form saves the detection settings (and may start a detection);
+    the table edits the cuts themselves. Times are in the original film. -#}
+{% set base = '/p/' ~ project.slug ~ '/edit' %}
+<section id="silence">
+  <h3>2. Silence</h3>
+  <form method="post" action="{{ base }}/settings">
+    <input type="hidden" name="rev" value="{{ rev }}"><input type="hidden" name="where" value="silence">
+    <div class="grid params">
+      <label>Find <select name="silence_source">
+        {% for k, v in source_labels.items() %}<option value="{{ k }}" {{ 'selected' if doc.settings.silence_source == k }}>{{ v }}</option>{% endfor %}
+      </select></label>
+      <label>Threshold (ffmpeg) <input type="number" step="1" max="0" name="silence_db" value="{{ doc.settings.silence_db }}"> dB</label>
+      <label>Shortest cut <input type="number" step="0.1" min="0.1" name="min_silence" value="{{ doc.settings.min_silence }}"> s</label>
+      <label>Padding kept <input type="number" step="0.05" min="0" name="padding" value="{{ doc.settings.padding }}"> s</label>
+    </div>
+    <div class="row">
+      <button>Save</button>
+      <button formaction="{{ base }}/silence" class="secondary" {{ 'disabled' if job or not film_url }}>Save &amp; detect</button>
+    </div>
+  </form>
+  <form method="post" action="{{ base }}/cuts">
+    <input type="hidden" name="rev" value="{{ rev }}">
+    <p class="muted"><small>{{ doc.cuts | length }} cut(s){% if tmap.has_cuts %}: {{ tmap.cut_duration | clock }} removed, edited length
+      {{ tmap.edited_duration | clock }}{% endif %}. Untick a cut to keep that pause. Times are in the original film.</small></p>
+    <table class="edit-table">
+      <thead><tr><th></th><th>From</th><th>To</th><th></th></tr></thead>
+      <tbody>
+      {% for c in doc.cuts %}
+      <tr class="{{ '' if c.enabled else 'off' }}">
+        <td><input type="hidden" name="cut_{{ c.id }}_present"><input type="checkbox" name="cut_{{ c.id }}" {{ 'checked' if c.enabled }} aria-label="Cut this pause"></td>
+        <td><button type="button" class="link-button" data-seek="{{ c.start }}" title="Jump there">▶</button>
+          <input name="cut_{{ c.id }}_start" value="{{ '%.2f' | format(c.start) }}" class="time" aria-label="Cut start"></td>
+        <td><input name="cut_{{ c.id }}_end" value="{{ '%.2f' | format(c.end) }}" class="time" aria-label="Cut end"></td>
+        <td><small>{{ c.duration | clock }}{{ ' · manual' if c.manual }}</small>
+          <button class="link-button" formaction="{{ base }}/cuts/{{ c.id }}/delete" title="Remove this cut">✕</button></td>
+      </tr>
+      {% endfor %}
+      <tr><td></td><td><input name="new_start" placeholder="from" class="time" aria-label="New cut: from"></td>
+        <td><input name="new_end" placeholder="to" class="time" aria-label="New cut: to"></td><td><small>add a cut</small></td></tr>
+      </tbody>
+    </table>
+    <button {{ 'disabled' if job }}>Save cuts</button>
+  </form>
+</section>
