@@ -196,31 +196,95 @@ way. The ◐ button in the header switches between a light and a dark theme; the
 
 ## Editing the film: subtitles, silence cuts, images
 
-Once the takes are stitched, **Edit the film** (in the Export section) opens the editing stage. It works on
-`exports/final.mp4` and never touches it: every decision is kept in `edit/edit.yaml` (hand-editable, like
-`project.yaml`), and rendering produces a new `final_edited.mp4`. All of it runs on this machine with ffmpeg
-and an on-device Whisper; the LLM only *suggests* where images would help.
+Once the takes are stitched, the Export section gets an **Edit the film** link. It opens the editing stage for
+`exports/final.mp4`: transcribe its audio, cut the parts without voice, add subtitles, illustrate the narrative
+with images, and render. The edit is non-destructive: the original film is never changed, every decision is kept
+in `edit/edit.yaml` (hand-editable, like `project.yaml`), and rendering produces a new `final_edited.mp4`.
+Everything runs on this machine with ffmpeg and an on-device Whisper; the LLM only *suggests* where images
+would help, and an image model is called only when you ask for an image to be generated.
 
-1. **Transcribe.** ffmpeg extracts the audio and the speech-to-text engine hears it (the project's script is
-   given as a hint, which helps with names and terms). The transcript is kept verbatim in
-   `edit/transcript.json`, with word timestamps.
-2. **Silence.** The parts without voice (gaps in the transcript, so music does not fool it) or without sound
-   (ffmpeg's `silencedetect`) become cuts: padded so words are never clipped, never through a subtitle, and
-   snapped to the frame grid so picture and sound stay in step. Untick a cut to keep that pause; add your own.
-3. **Subtitles.** Cues are built from the words (a sentence end or a pause ends a cue; lines that fit), and can
-   be edited here. They are burned into the picture with the font, size, colour and position you choose (an ASS
-   style rendered by libass), or muxed as a toggleable track; `.srt` and `.vtt` sidecars are written either way.
-4. **Images.** **Suggest where images would help** sends the transcript to the LLM, which answers with moments,
-   a reason and a prompt for each. For each one, pick a project image, upload one, fetch one from a URL, or
-   generate it (`IMAGE_PROVIDER`: any OpenAI-compatible image endpoint, or MiniMax). A full-frame insert shows
-   the image while the voice continues (with a slow zoom); a picture-in-picture keeps the speaker visible.
-5. **Render.** One ffmpeg pass: cut, overlay the images, burn the subtitles, normalise loudness. A preview is
-   small and fast; the final cut uses the stitch's encoding settings.
+**Setup.** ffmpeg (a build with libass for burned-in subtitles) and a speech-to-text engine:
+`uv sync --extra stt` for faster-whisper (on an NVIDIA GPU also
+`uv pip install nvidia-cublas-cu12 nvidia-cudnn-cu12`; otherwise it runs on the CPU), or a whisper.cpp binary
+(`WHISPER_BIN`) with a `ggml-*.bin` model in `WHISPER_MODEL_DIR`. Generating images is optional and needs
+`IMAGE_PROVIDER` (`openai` for any OpenAI-compatible image endpoint, or `minimax`). The status bar shows what is
+available as **Speech to text** and **Image generation**, with the reason when something is not.
 
-Everything is shown on a timeline strip of the original film (speech, silence, cuts, subtitles, images); click
-anything to jump there. If the film is stitched again, the edit says so: the times may be off until it is
-transcribed again.
+### The editing page
 
+The original film plays on the left, above a **timeline strip** of the whole film: speech, silence, cuts,
+subtitles and images, each in its lane. Click anything there, in the transcript, in a cut or in a subtitle, and
+the player jumps to that moment. All times you see are in the *original* film; the edited length is shown next
+to it. The panels on the right follow the order of the work. Each step runs as a background job with a progress
+bar and a **Cancel** button (one job at a time per project); when it finishes, the page updates by itself.
+
+### 1. Transcribe the audio
+
+Pick a **Language** (or detect automatically) and click **Transcribe the audio**. ffmpeg extracts the audio
+and the speech-to-text engine hears it, with the project's script as a hint (which helps with its names and
+terms). faster-whisper downloads its model on the first run (`WHISPER_MODEL`, `large-v3-turbo` by default,
+about 1.6 GB; `small` is a quick test on the CPU). What was heard is kept verbatim in
+`edit/transcript.json`, with word timestamps, and shown under **Transcript**.
+
+The subtitles are built from it at once, and so are the cuts for the parts without voice, so you could render
+right away. Transcribing again rebuilds both, but keeps what you typed by hand.
+
+### 2. Cut the silence
+
+Under **Find**, choose what counts as silence: **gaps in the transcript** (the default: no voice, even over
+music), **ffmpeg silencedetect** (no sound at all, with its **Threshold** in dB), or both. **Shortest cut** is
+the smallest cut worth making and **Padding kept** is left before and after every speech region, so words are
+never clipped. **Save** keeps these rules; **Save & detect** replans the cuts with them.
+
+The table lists the cuts with their times. Untick one to keep that pause, change its from and to (seconds in
+the original film), remove it with ✕, or add one in the last row, then **Save cuts**. A cut is never placed
+through a subtitle (a cue marks speech), its ends sit on the frame grid (so picture and sound stay in step),
+and cuts you added by hand survive every detection.
+
+### 3. Subtitles
+
+The cues come from the transcript's words: a sentence end or a pause ends a cue, and lines fit the width you
+allow. The form sets how they look: the **Font** (any family fontconfig knows), **Size**, **Colour**,
+**Outline** and its colour, **Shadow**, **Position**, **Margin** and **Bold**; and how they are shown: burned
+into the picture, as a toggleable track in the file, or as sidecar files only. Under **Line rules** are the
+characters per line, the maximum lines, the longest and shortest cue and the gap between cues; changing them
+rebuilds the cues (**Save & rebuild subtitles**), keeping the ones you typed by hand.
+
+In the list, click a cue's time to hear it, fix its text, untick it to hide it, remove it with ✕, or add one
+in the last row, then **Save subtitles**. A hidden or empty cue still marks speech, so silence is never cut
+through it. **subtitles of the original (.srt)** downloads the subtitles for the unedited film.
+
+### 4. Add images
+
+Type any extra instructions (a style, "no text", what to avoid) and click **Suggest where images would help**.
+The LLM reads the transcript and proposes up to 8 moments, each with a reason, a prompt for an image, and a
+project image when one fits (as thumbnails when `LLM_VISION` allows it). Each suggestion is a card with the
+moment (click it to jump there), the reason, and the image: pick a **project image**, **Upload** one, **Fetch**
+one from a URL, or **Generate** it from the prompt. Then **Accept** it, or **Dismiss** it (dismissed ones can
+be restored).
+
+**Show as** picks how the image appears: a **full-frame insert**, which covers the picture while the voice
+continues (with a slow zoom so the still does not look frozen), or a **picture-in-picture** in a corner, when
+seeing the speaker still matters. **At** and **For** set when and how long; **Fade in and out** softens the
+edges. **Add an image by hand** does the same without the LLM. Uploaded, fetched and generated images become
+files in the project's `assets/`.
+
+### 5. Render
+
+**Preview** renders a small, fast film (640 pixels wide) to check the edit; **Final cut** renders the full
+quality with the same encoding as the stitch. Either way it is one ffmpeg pass: the cuts, the images, the
+subtitles and, under **Settings**, loudness normalisation (−16 LUFS) and an optional high-pass filter. The
+result plays on the page with links to download the mp4, the `.srt` and `.vtt` sidecars, and the ffmpeg log;
+the files are in `exports/`. The page tells you when the edit changed since the last render.
+
+### When the film changes
+
+If the takes are stitched again, the edit warns you that its times may be off, and the Render button stays
+disabled until the film is transcribed again. A form filled in from a page that changed elsewhere is refused, as
+in the rest of the app; reload it. `edit/edit.yaml` can be edited by hand: a file that cannot be read is reported
+with the reason, and unknown keys are kept.
+
+## Things to know about Seedance 2.0
 
 - **Modes don't mix.** First frame, first+last frame and reference mode are mutually exclusive. The app validates this before sending anything.
 - **Seed videos need a public URL.** ModelArk takes videos only by URL or asset id. To use a local video, configure the S3-compatible uploader in `.env` (BytePlus TOS, S3, R2, MinIO…). Local images and audio are sent inline as base64.

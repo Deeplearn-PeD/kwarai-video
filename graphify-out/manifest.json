@@ -354,9 +354,9 @@
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1798556794.5890317,
-    "seen": 1798556797.095753,
-    "ast_hash": "a8d6a8d14721445f790aea278836ca8c",
+    "mtime": 1798566326.8856084,
+    "seen": 1798566328.4498148,
+    "ast_hash": "d4131c80cfdd70550b8cef7b50fca127",
     "semantic_hash": ""
   },
   "src/kwarai_video/renderers/threejs_harness.html": {
@@ -468,9 +468,9 @@
     "semantic_hash": ""
   },
   "src/kwarai_video/edit/jobs.py": {
-    "mtime": 1798555884.6706035,
-    "seen": 1798556797.0956373,
-    "ast_hash": "4aa8aa5a7bdc237bd3a5208c28d95b7e",
+    "mtime": 1798556819.0892391,
+    "seen": 1798566328.449738,
+    "ast_hash": "4c082a46854a30837e30c10f2818c02b",
     "semantic_hash": ""
   },
   "src/kwarai_video/edit/models.py": {
